@@ -40,6 +40,7 @@ jobs:
           # Godot's default debug keystore (CI runner lo undadu — create cheyyali)
           keytool -genkeypair -keystore ~/.android/debug.keystore \
             -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 \
             -dname "CN=Android Debug,O=Android,C=US" -validity 10000
 
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
