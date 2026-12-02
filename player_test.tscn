@@ -99,7 +99,9 @@ position = Vector3(0, 3.2, 5.5)
 rotation = Vector3(-0.42, 0, 0)
 current = true
 
-[node name="UI" type="Control" parent="."]
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="UI" type="Control" parent="HUD"]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
@@ -108,7 +110,7 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="Hint" type="Label" parent="UI"]
+[node name="Hint" type="Label" parent="HUD/UI"]
 layout_mode = 1
 anchors_preset = 10
 anchor_left = 0.5
@@ -119,11 +121,11 @@ offset_top = 35.0
 offset_right = 280.0
 offset_bottom = 75.0
 grow_horizontal = 2
-text = "STEP 1: Drag joystick to move"
+text = "STEP 1: Drag left side to move (right side free)"
 horizontal_alignment = 1
 mouse_filter = 2
 
-[node name="VirtualJoystick" type="Control" parent="UI"]
+[node name="VirtualJoystick" type="Control" parent="HUD/UI"]
 custom_minimum_size = Vector2(220, 220)
 layout_mode = 1
 anchor_top = 1.0

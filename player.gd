@@ -7,7 +7,7 @@ const SPEED: float = 5.5
 const ACCELERATION: float = 14.0
 const GRAVITY: float = 18.0
 
-@onready var joystick: Control = get_node_or_null("../UI/VirtualJoystick")
+@onready var joystick: Control = get_node_or_null("../HUD/UI/VirtualJoystick")
 
 
 func _physics_process(delta: float) -> void:
