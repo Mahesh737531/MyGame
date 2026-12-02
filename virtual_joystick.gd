@@ -1,7 +1,7 @@
 extends Control
 
-## Fixed virtual joystick (bottom-left). Activates on touches that BEGIN in the left half of the screen.
-## One touch index reserved for joystick; right half is free for camera/fire later.
+## Fixed joystick at bottom-left. Activates when a new touch begins in the left half of the screen
+## (or begins on this control). Knob offset is from fixed base center, clamped to radius.
 
 @export var deadzone: float = 0.15
 
@@ -44,9 +44,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if e.pressed:
 			if _active_id != -1:
 				return
-			if e.position.x > half_w:
+			# Activate if touch began in left half OR on this control
+			var in_left := e.position.x <= half_w
+			var on_control := get_global_rect().has_point(e.position)
+			if not in_left and not on_control:
 				return
-			# Start joystick using fixed base center (global)
 			_active_id = e.index
 			_origin = _base_global_center()
 			_update_from_global(e.position)
@@ -69,9 +71,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if e.pressed:
 			if _active_id != -1:
 				return
-			# Mouse: allow if click is on this control area OR in left half? Use left half for consistency.
 			var gpos := e.global_position
-			if gpos.x > half_w and not _is_point_over_joystick(gpos):
+			var in_left := gpos.x <= half_w
+			var on_control := _is_point_over_joystick(gpos)
+			if not in_left and not on_control:
 				return
 			_active_id = -2
 			_origin = _base_global_center()
