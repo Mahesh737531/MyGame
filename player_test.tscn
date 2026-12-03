@@ -1,9 +1,10 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://player.gd" id="1_player"]
 [ext_resource type="Script" path="res://virtual_joystick.gd" id="2_js"]
 [ext_resource type="Script" path="res://camera_look.gd" id="3_cam"]
 [ext_resource type="Script" path="res://world_setup.gd" id="4_world"]
+[ext_resource type="Script" path="res://hud_controls.gd" id="5_hud"]
 
 [sub_resource type="Environment" id="Environment_env"]
 background_mode = 1
@@ -107,6 +108,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+script = ExtResource("5_hud")
 
 [node name="Hint" type="Label" parent="HUD/UI"]
 layout_mode = 1
@@ -119,7 +121,7 @@ offset_top = 35.0
 offset_right = 280.0
 offset_bottom = 75.0
 grow_horizontal = 2
-text = "LEFT: move   RIGHT: look around (PUBG style)"
+text = "L: move | R: look | JUMP/SPRINT/CROUCH buttons"
 horizontal_alignment = 1
 mouse_filter = 2
 
@@ -133,3 +135,49 @@ offset_top = -255.0
 offset_right = 255.0
 offset_bottom = -35.0
 script = ExtResource("2_js")
+
+[node name="BtnJump" type="Button" parent="HUD/UI"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -140.0
+offset_top = -220.0
+offset_right = -30.0
+offset_bottom = -120.0
+grow_horizontal = 0
+grow_vertical = 0
+text = "JUMP"
+
+[node name="BtnSprint" type="Button" parent="HUD/UI"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -260.0
+offset_top = -120.0
+offset_right = -150.0
+offset_bottom = -30.0
+grow_horizontal = 0
+grow_vertical = 0
+text = "SPRINT"
+
+[node name="BtnCrouch" type="Button" parent="HUD/UI"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -140.0
+offset_top = -110.0
+offset_right = -30.0
+offset_bottom = -30.0
+grow_horizontal = 0
+grow_vertical = 0
+toggle_mode = true
+text = "CROUCH"
