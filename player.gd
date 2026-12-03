@@ -28,6 +28,8 @@ func _ready() -> void:
 
 func set_crouch(value: bool) -> void:
 	is_crouching = value
+	if is_crouching:
+		is_sprinting = false
 	# Simple visual squash
 	if has_node("HeroModel"):
 		var hm := get_node("HeroModel")
@@ -62,16 +64,24 @@ func _physics_process(delta: float) -> void:
 
 	var forward := -cam_basis.z
 	var right := cam_basis.x
-	var direction := (right * input_vector.x + forward * -input_vector.y)
-	if direction.length() > 1.0:
-		direction = direction.normalized()
+	var direction := Vector3.ZERO
+
+	# Auto-run: sprint toggled ON, not crouching, no joystick => move forward (camera dir)
+	if is_sprinting and not is_crouching and input_vector.length_squared() < 0.01:
+		direction = Vector3(forward.x, 0, forward.z).normalized()
 	else:
-		direction = direction.normalized() if direction.length_squared() > 0.0001 else Vector3.ZERO
+		direction = right * input_vector.x + forward * -input_vector.y
+		if direction.length() > 1.0:
+			direction = direction.normalized()
+		elif direction.length_squared() > 0.0001:
+			direction = direction.normalized()
+		else:
+			direction = Vector3.ZERO
 
 	var speed: float = WALK_SPEED
 	if is_crouching:
 		speed = CROUCH_SPEED
-	elif is_sprinting and direction.length_squared() > 0.01:
+	elif is_sprinting:
 		speed = SPRINT_SPEED
 
 	var target := direction * speed
