@@ -1,7 +1,8 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://player.gd" id="1_player"]
 [ext_resource type="Script" path="res://virtual_joystick.gd" id="2_js"]
+[ext_resource type="Script" path="res://camera_look.gd" id="3_cam"]
 
 [sub_resource type="Environment" id="Environment_env"]
 background_mode = 1
@@ -94,9 +95,15 @@ mesh = SubResource("CapsuleMesh_player")
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 shape = SubResource("CapsuleShape3D_player")
 
-[node name="Camera3D" type="Camera3D" parent="Player"]
-position = Vector3(0, 3.2, 5.5)
-rotation = Vector3(-0.42, 0, 0)
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("3_cam")
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraRig"]
+position = Vector3(0, 1.6, 0)
+spring_length = 5.5
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig/SpringArm3D"]
+position = Vector3(0, 0, 0)
 current = true
 
 [node name="HUD" type="CanvasLayer" parent="."]
@@ -121,7 +128,7 @@ offset_top = 35.0
 offset_right = 280.0
 offset_bottom = 75.0
 grow_horizontal = 2
-text = "STEP 1: Drag left side to move (right side free)"
+text = "LEFT: move   RIGHT: look around (PUBG style)"
 horizontal_alignment = 1
 mouse_filter = 2
 
