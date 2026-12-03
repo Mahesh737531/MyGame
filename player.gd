@@ -29,6 +29,49 @@ func _ready() -> void:
 		hero.position = Vector3(0, -0.9, 0)
 		hero.rotation.y = PI
 		add_child(hero)
+		_add_simple_gun()
+
+
+func _add_simple_gun() -> void:
+	var gun := Node3D.new()
+	gun.name = "Gun"
+	gun.position = Vector3(0.35, 0.15, -0.4)
+	add_child(gun)
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.15, 0.15, 0.15, 1)
+
+	# Body (receiver)
+	var body := MeshInstance3D.new()
+	var body_mesh := BoxMesh.new()
+	body_mesh.size = Vector3(0.12, 0.18, 0.55)
+	body.mesh = body_mesh
+	body.material_override = mat
+	body.position = Vector3(0, 0, 0)
+	gun.add_child(body)
+
+	# Barrel
+	var barrel := MeshInstance3D.new()
+	var barrel_mesh := CylinderMesh.new()
+	barrel_mesh.top_radius = 0.03
+	barrel_mesh.bottom_radius = 0.03
+	barrel_mesh.height = 0.5
+	barrel.mesh = barrel_mesh
+	barrel.material_override = mat
+	barrel.rotation_degrees = Vector3(90, 0, 0)
+	barrel.position = Vector3(0, 0.02, -0.45)
+	gun.add_child(barrel)
+
+	# Magazine
+	var mag := MeshInstance3D.new()
+	var mag_mesh := BoxMesh.new()
+	mag_mesh.size = Vector3(0.1, 0.25, 0.15)
+	mag.mesh = mag_mesh
+	var mag_mat := StandardMaterial3D.new()
+	mag_mat.albedo_color = Color(0.25, 0.18, 0.1, 1)
+	mag.material_override = mag_mat
+	mag.position = Vector3(0, -0.18, 0.05)
+	gun.add_child(mag)
 
 
 func set_crouch(value: bool) -> void:
