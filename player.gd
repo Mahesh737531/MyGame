@@ -39,6 +39,7 @@ var recoil: float = 0.0
 var gun_node: Node3D = null
 var muzzle_flash: MeshInstance3D = null
 var muzzle_light: OmniLight3D = null
+var muzzle_local_pos: Vector3 = Vector3(0, 0.02, -0.47)
 
 @onready var joystick: Control = get_node_or_null("../HUD/UI/VirtualJoystick")
 @onready var camera_rig: Node3D = get_node_or_null("../CameraRig")
@@ -65,6 +66,20 @@ func _add_simple_gun() -> void:
 	add_child(gun)
 	gun_node = gun
 
+	var ak_res = load("res://assets/models/ak47.glb")
+	if ak_res != null:
+		var ak = ak_res.instantiate()
+		ak.name = "AK47Model"
+		ak.scale = Vector3(0.9, 0.9, 0.9)
+		ak.position = Vector3(0, -0.08, 0)
+		gun.add_child(ak)
+		muzzle_local_pos = Vector3(0, 0.02, -0.47)
+	else:
+		_add_fallback_gun(gun)
+		muzzle_local_pos = Vector3(0, 0.02, -0.72)
+
+
+func _add_fallback_gun(gun: Node3D) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.15, 0.15, 0.15, 1)
 
@@ -96,23 +111,6 @@ func _add_simple_gun() -> void:
 	mag.position = Vector3(0, -0.18, 0.05)
 	gun.add_child(mag)
 
-	# Iron sights — lined up when ADS zooms in
-	var rear := MeshInstance3D.new()
-	var rear_mesh := BoxMesh.new()
-	rear_mesh.size = Vector3(0.09, 0.05, 0.04)
-	rear.mesh = rear_mesh
-	rear.material_override = mat
-	rear.position = Vector3(0, 0.11, 0.12)
-	gun.add_child(rear)
-
-	var front := MeshInstance3D.new()
-	var front_mesh := BoxMesh.new()
-	front_mesh.size = Vector3(0.04, 0.07, 0.04)
-	front.mesh = front_mesh
-	front.material_override = mat
-	front.position = Vector3(0, 0.12, -0.52)
-	gun.add_child(front)
-
 
 func _add_muzzle_flash() -> void:
 	if gun_node == null:
@@ -127,7 +125,7 @@ func _add_muzzle_flash() -> void:
 	flash_mat.emission = Color(1.0, 0.6, 0.1, 1)
 	flash_mat.emission_energy_multiplier = 3.0
 	muzzle_flash.material_override = flash_mat
-	muzzle_flash.position = Vector3(0, 0.02, -0.72)
+	muzzle_flash.position = muzzle_local_pos
 	muzzle_flash.visible = false
 	gun_node.add_child(muzzle_flash)
 
