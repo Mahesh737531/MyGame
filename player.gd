@@ -85,24 +85,6 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
-	# Desktop keyboard helpers
-	if Input.is_action_just_pressed("ui_accept") or Input.is_key_pressed(KEY_SPACE):
-		pass  # handled below
-	if Input.is_physical_key_pressed(KEY_SHIFT):
-		is_sprinting = true
-	else:
-		# only clear if not set by button (simple approach)
-		pass
-
-	if Input.is_action_just_pressed("jump"):
-		do_jump()
-
-	# Allow space for jump
-	if Input.is_key_pressed(KEY_SPACE) and is_on_floor() and not is_crouching:
-		# edge: avoid continuous jump; use just_pressed logic
-		pass
-
-
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("jump"):
 		do_jump()
@@ -111,6 +93,7 @@ func _input(event: InputEvent) -> void:
 			is_sprinting = true
 		if event.keycode == KEY_CTRL:
 			is_crouching = not is_crouching
+			set_crouch(is_crouching)
 	if event is InputEventKey and not event.pressed:
 		if event.keycode == KEY_SHIFT:
 			is_sprinting = false

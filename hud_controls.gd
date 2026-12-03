@@ -10,8 +10,7 @@ func _ready() -> void:
 		jump_btn.pressed.connect(_on_jump)
 	var sprint_btn := get_node_or_null("BtnSprint")
 	if sprint_btn != null and sprint_btn is BaseButton:
-		sprint_btn.button_down.connect(_on_sprint_down)
-		sprint_btn.button_up.connect(_on_sprint_up)
+		sprint_btn.toggled.connect(_on_sprint_toggled)
 	var crouch_btn := get_node_or_null("BtnCrouch")
 	if crouch_btn != null and crouch_btn is BaseButton:
 		crouch_btn.toggled.connect(_on_crouch_toggled)
@@ -22,14 +21,9 @@ func _on_jump() -> void:
 		player.do_jump()
 
 
-func _on_sprint_down() -> void:
+func _on_sprint_toggled(pressed: bool) -> void:
 	if player != null and player.has_method("set_sprint"):
-		player.set_sprint(true)
-
-
-func _on_sprint_up() -> void:
-	if player != null and player.has_method("set_sprint"):
-		player.set_sprint(false)
+		player.set_sprint(pressed)
 
 
 func _on_crouch_toggled(pressed: bool) -> void:
