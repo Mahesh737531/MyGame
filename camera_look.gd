@@ -13,6 +13,12 @@ var _active_id: int = -1
 var _last_pos: Vector2 = Vector2.ZERO
 
 
+func add_look_delta(delta: Vector2) -> void:
+	yaw -= delta.x * sensitivity
+	pitch = clampf(pitch - delta.y * sensitivity, min_pitch, max_pitch)
+	rotation = Vector3(pitch, yaw, 0)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	var vp := get_viewport()
 	if vp == null:

@@ -1,6 +1,7 @@
 extends Control
 
 @onready var player: Node = get_node_or_null("../../Player")
+@onready var camera_rig: Node = get_node_or_null("../../CameraRig")
 @onready var stamina_bar: ProgressBar = get_node_or_null("StaminaBar")
 @onready var crosshair: Label = get_node_or_null("Crosshair")
 
@@ -22,8 +23,10 @@ func _ready() -> void:
 		ads_btn.button_up.connect(_on_ads_up)
 	var fire_btn := get_node_or_null("BtnFire")
 	if fire_btn != null and fire_btn is BaseButton:
+		fire_btn.keep_pressed_outside = true
 		fire_btn.button_down.connect(_on_fire_down)
 		fire_btn.button_up.connect(_on_fire_up)
+		fire_btn.gui_input.connect(_on_fire_gui_input)
 
 
 func _process(_delta: float) -> void:
@@ -73,3 +76,17 @@ func _on_fire_down() -> void:
 func _on_fire_up() -> void:
 	if player != null and player.has_method("end_fire"):
 		player.end_fire()
+
+
+## PUBG-style: while holding FIRE, sliding the finger also aims the camera.
+func _on_fire_gui_input(event: InputEvent) -> void:
+	var mobile := OS.get_name() == "Android" or OS.get_name() == "iOS"
+	if event is InputEventScreenDrag and mobile:
+		_apply_look(event.relative)
+	elif event is InputEventMouseMotion and not mobile and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_apply_look(event.relative)
+
+
+func _apply_look(delta: Vector2) -> void:
+	if camera_rig != null and camera_rig.has_method("add_look_delta"):
+		camera_rig.call("add_look_delta", delta)
