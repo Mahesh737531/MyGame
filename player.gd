@@ -17,6 +17,7 @@ func _ready() -> void:
 		var hero = hero_res.instantiate()
 		hero.name = "HeroModel"
 		hero.position = Vector3(0, -0.9, 0)
+		hero.rotation.y = PI  # model faces opposite; fix to face -Z
 		add_child(hero)
 
 
