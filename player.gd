@@ -1,6 +1,6 @@
 extends CharacterBody3D
 
-## Movement: walk/sprint/crouch + jump. Camera-relative (PUBG style).
+## Movement: walk/sprint/crouch + jump + stamina.
 
 const WALK_SPEED: float = 4.0
 const SPRINT_SPEED: float = 7.0
@@ -9,8 +9,13 @@ const ACCELERATION: float = 14.0
 const GRAVITY: float = 18.0
 const JUMP_VELOCITY: float = 7.5
 
+const STAMINA_MAX: float = 100.0
+const STAMINA_DRAIN: float = 22.0
+const STAMINA_REGEN: float = 18.0
+
 var is_crouching: bool = false
 var is_sprinting: bool = false
+var stamina: float = STAMINA_MAX
 
 @onready var joystick: Control = get_node_or_null("../HUD/UI/VirtualJoystick")
 @onready var camera_rig: Node3D = get_node_or_null("../CameraRig")
@@ -30,7 +35,6 @@ func set_crouch(value: bool) -> void:
 	is_crouching = value
 	if is_crouching:
 		is_sprinting = false
-	# Simple visual squash
 	if has_node("HeroModel"):
 		var hm := get_node("HeroModel")
 		if is_crouching:
@@ -40,6 +44,9 @@ func set_crouch(value: bool) -> void:
 
 
 func set_sprint(value: bool) -> void:
+	if value and stamina <= 0.0:
+		is_sprinting = false
+		return
 	is_sprinting = value
 
 
@@ -79,10 +86,23 @@ func _physics_process(delta: float) -> void:
 			direction = Vector3.ZERO
 
 	var speed: float = WALK_SPEED
+	var sprinting_now := false
 	if is_crouching:
 		speed = CROUCH_SPEED
-	elif is_sprinting:
+	elif is_sprinting and direction.length_squared() > 0.01:
 		speed = SPRINT_SPEED
+		sprinting_now = true
+	elif is_sprinting and input_vector.length_squared() < 0.01:
+		# auto-run
+		speed = SPRINT_SPEED
+		sprinting_now = true
+
+	if sprinting_now:
+		stamina = maxf(0.0, stamina - STAMINA_DRAIN * delta)
+		if stamina <= 0.0:
+			is_sprinting = false
+	else:
+		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * delta)
 
 	var target := direction * speed
 	velocity.x = move_toward(velocity.x, target.x, ACCELERATION * delta)
@@ -95,12 +115,14 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
+
 func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("jump"):
 		do_jump()
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_SHIFT:
-			is_sprinting = true
+			if stamina > 0.0:
+				is_sprinting = true
 		if event.keycode == KEY_CTRL:
 			is_crouching = not is_crouching
 			set_crouch(is_crouching)

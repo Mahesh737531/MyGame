@@ -1,10 +1,10 @@
 extends Control
 
 @onready var player: Node = get_node_or_null("../../Player")
+@onready var stamina_bar: ProgressBar = get_node_or_null("StaminaBar")
 
 
 func _ready() -> void:
-	# Connect buttons if they exist
 	var jump_btn := get_node_or_null("BtnJump")
 	if jump_btn != null and jump_btn is BaseButton:
 		jump_btn.pressed.connect(_on_jump)
@@ -14,6 +14,11 @@ func _ready() -> void:
 	var crouch_btn := get_node_or_null("BtnCrouch")
 	if crouch_btn != null and crouch_btn is BaseButton:
 		crouch_btn.toggled.connect(_on_crouch_toggled)
+
+
+func _process(_delta: float) -> void:
+	if stamina_bar != null and player != null and "stamina" in player:
+		stamina_bar.value = player.stamina
 
 
 func _on_jump() -> void:
