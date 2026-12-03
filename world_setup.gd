@@ -6,5 +6,5 @@ func _ready() -> void:
 		return
 	var z = zres.instantiate()
 	z.name = "ZombiePreview"
-	z.position = Vector3(-4, -0.9, -3)
+	z.position = Vector3(-4, 0.0, -3)
 	add_child(z)
