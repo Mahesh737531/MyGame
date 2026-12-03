@@ -321,7 +321,9 @@ func _input(event: InputEvent) -> void:
 		elif event.keycode == KEY_Q:
 			set_ads(event.pressed)
 
-	if event is InputEventMouseButton:
+	# Mobile: screen taps must only control the camera — fire comes from the FIRE button.
+	var mobile := OS.get_name() == "Android" or OS.get_name() == "iOS"
+	if event is InputEventMouseButton and not mobile:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			set_ads(event.pressed)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
