@@ -11,6 +11,15 @@ const GRAVITY: float = 18.0
 @onready var camera_rig: Node3D = get_node_or_null("../CameraRig")
 
 
+func _ready() -> void:
+	var hero_res = load("res://assets/models/blocky_01_hero.glb")
+	if hero_res != null:
+		var hero = hero_res.instantiate()
+		hero.name = "HeroModel"
+		hero.position = Vector3(0, -0.9, 0)
+		add_child(hero)
+
+
 func _physics_process(delta: float) -> void:
 	if camera_rig != null:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)

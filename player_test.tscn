@@ -1,20 +1,13 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://player.gd" id="1_player"]
 [ext_resource type="Script" path="res://virtual_joystick.gd" id="2_js"]
 [ext_resource type="Script" path="res://camera_look.gd" id="3_cam"]
+[ext_resource type="Script" path="res://world_setup.gd" id="4_world"]
 
 [sub_resource type="Environment" id="Environment_env"]
 background_mode = 1
 background_color = Color(0.05, 0.08, 0.13, 1)
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_player"]
-albedo_color = Color(1, 0.55, 0.15, 1)
-
-[sub_resource type="CapsuleMesh" id="CapsuleMesh_player"]
-radius = 0.4
-height = 1.8
-material = SubResource("StandardMaterial3D_player")
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.4
@@ -41,6 +34,7 @@ material = SubResource("StandardMaterial3D_crate")
 size = Vector3(1.6, 1.6, 1.6)
 
 [node name="PlayerTest" type="Node3D"]
+script = ExtResource("4_world")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_env")
@@ -88,9 +82,6 @@ shape = SubResource("BoxShape3D_crate")
 [node name="Player" type="CharacterBody3D" parent="."]
 position = Vector3(0, 1, 4)
 script = ExtResource("1_player")
-
-[node name="Mesh" type="MeshInstance3D" parent="Player"]
-mesh = SubResource("CapsuleMesh_player")
 
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 shape = SubResource("CapsuleShape3D_player")
