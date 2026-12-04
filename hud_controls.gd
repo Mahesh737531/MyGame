@@ -1,9 +1,16 @@
 extends Control
 
+const WeaponCatalog = preload("res://weapon_catalog.gd")
+
 @onready var player: Node = get_node_or_null("../../Player")
 @onready var camera_rig: Node = get_node_or_null("../../CameraRig")
 @onready var stamina_bar: ProgressBar = get_node_or_null("StaminaBar")
 @onready var crosshair: Label = get_node_or_null("Crosshair")
+@onready var weapon_menu: Control = get_node_or_null("WeaponMenu") as Control
+@onready var weapon_list: VBoxContainer = get_node_or_null("WeaponMenu/Panel/VBox/Scroll/WeaponList") as VBoxContainer
+@onready var current_weapon_label: Label = get_node_or_null("CurrentWeapon") as Label
+
+var _weapon_menu_built: bool = false
 
 
 func _ready() -> void:
@@ -28,10 +35,22 @@ func _ready() -> void:
 		fire_btn.button_up.connect(_on_fire_up)
 		fire_btn.gui_input.connect(_on_fire_gui_input)
 
+	var guns_btn := get_node_or_null("BtnGuns")
+	if guns_btn != null and guns_btn is BaseButton:
+		guns_btn.pressed.connect(toggle_weapon_menu)
+	var close_btn := get_node_or_null("WeaponMenu/Panel/VBox/BtnClose")
+	if close_btn != null and close_btn is BaseButton:
+		close_btn.pressed.connect(close_weapon_menu)
+	if weapon_menu != null:
+		weapon_menu.visible = false
+	_build_weapon_menu()
+
 
 func _process(_delta: float) -> void:
 	if stamina_bar != null and player != null and "stamina" in player:
 		stamina_bar.value = player.stamina
+	if current_weapon_label != null and player != null and "weapon_name" in player:
+		current_weapon_label.text = "WEAPON: " + str(player.weapon_name).to_upper()
 	if crosshair != null and player != null and "is_ads" in player:
 		if player.is_ads:
 			crosshair.text = "·"
@@ -41,6 +60,53 @@ func _process(_delta: float) -> void:
 			crosshair.text = "+"
 			crosshair.add_theme_color_override("font_color", Color(1, 1, 1, 0.85))
 			crosshair.add_theme_font_size_override("font_size", 32)
+
+
+func toggle_weapon_menu() -> void:
+	if weapon_menu == null:
+		return
+	weapon_menu.visible = not weapon_menu.visible
+	if weapon_menu.visible and weapon_list != null:
+		# Start at the top so the first weapons are visible when opened.
+		var scroll := weapon_list.get_parent() as ScrollContainer
+		if scroll != null:
+			scroll.scroll_vertical = 0
+
+
+func close_weapon_menu() -> void:
+	if weapon_menu != null:
+		weapon_menu.visible = false
+
+
+func _build_weapon_menu() -> void:
+	if _weapon_menu_built or weapon_list == null:
+		return
+	_weapon_menu_built = true
+	var last_category := ""
+	for entry in WeaponCatalog.get_weapons():
+		var category := str(entry.get("category", ""))
+		var weapon_id := str(entry.get("id", ""))
+		var display_name := str(entry.get("name", weapon_id))
+		if category != last_category:
+			last_category = category
+			var heading := Label.new()
+			heading.text = category.to_upper()
+			heading.add_theme_color_override("font_color", Color(0.55, 0.85, 1.0, 1.0))
+			heading.add_theme_font_size_override("font_size", 18)
+			weapon_list.add_child(heading)
+		var button := Button.new()
+		button.text = display_name
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.custom_minimum_size = Vector2(0, 48)
+		button.add_theme_font_size_override("font_size", 20)
+		button.pressed.connect(_on_weapon_selected.bind(weapon_id))
+		weapon_list.add_child(button)
+
+
+func _on_weapon_selected(weapon_id: String) -> void:
+	if player != null and player.has_method("apply_weapon"):
+		player.call("apply_weapon", weapon_id)
+	close_weapon_menu()
 
 
 func _on_jump() -> void:

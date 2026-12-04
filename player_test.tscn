@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://player.gd" id="1_player"]
 [ext_resource type="Script" path="res://virtual_joystick.gd" id="2_js"]
@@ -33,6 +33,22 @@ material = SubResource("StandardMaterial3D_crate")
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_crate"]
 size = Vector3(1.6, 1.6, 1.6)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_menu"]
+bg_color = Color(0.02, 0.04, 0.07, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.2, 0.55, 0.8, 0.9)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+content_margin_left = 14.0
+content_margin_top = 14.0
+content_margin_right = 14.0
+content_margin_bottom = 14.0
 
 [node name="PlayerTest" type="Node3D"]
 script = ExtResource("4_world")
@@ -121,7 +137,7 @@ offset_top = 35.0
 offset_right = 280.0
 offset_bottom = 75.0
 grow_horizontal = 2
-text = "L: move | R: look | hold FIRE + slide = aim | ADS | JUMP/SPRINT/CROUCH"
+text = "L: move | R: look | hold FIRE + slide = aim | ADS | GUNS | G: menu"
 horizontal_alignment = 1
 mouse_filter = 2
 
@@ -245,3 +261,76 @@ text = "+"
 horizontal_alignment = 1
 vertical_alignment = 1
 mouse_filter = 2
+
+[node name="BtnGuns" type="Button" parent="HUD/UI"]
+layout_mode = 1
+anchors_preset = 0
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 20.0
+offset_top = 120.0
+offset_right = 130.0
+offset_bottom = 170.0
+text = "GUNS"
+
+[node name="CurrentWeapon" type="Label" parent="HUD/UI"]
+layout_mode = 1
+anchors_preset = 0
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.0
+anchor_bottom = 0.0
+offset_left = 20.0
+offset_top = 176.0
+offset_right = 360.0
+offset_bottom = 206.0
+text = "WEAPON: AK47"
+mouse_filter = 2
+
+[node name="WeaponMenu" type="PanelContainer" parent="HUD/UI"]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = 24.0
+offset_right = -24.0
+offset_bottom = -24.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_menu")
+
+[node name="Panel" type="MarginContainer" parent="HUD/UI/WeaponMenu"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 14
+
+[node name="VBox" type="VBoxContainer" parent="HUD/UI/WeaponMenu/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="HUD/UI/WeaponMenu/Panel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 26
+text = "SELECT WEAPON"
+horizontal_alignment = 1
+
+[node name="Scroll" type="ScrollContainer" parent="HUD/UI/WeaponMenu/Panel/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="WeaponList" type="VBoxContainer" parent="HUD/UI/WeaponMenu/Panel/VBox/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="BtnClose" type="Button" parent="HUD/UI/WeaponMenu/Panel/VBox"]
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+text = "CLOSE"

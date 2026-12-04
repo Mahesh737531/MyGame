@@ -26,6 +26,13 @@ const ADS_SPREAD_DEG: float = 0.4
 const NORMAL_FOV: float = 70.0
 const ADS_FOV: float = 45.0
 
+const DEFAULT_WEAPON: String = "ak47"
+const WEAPON_ASSET_DIR: String = "res://assets/guns/"
+const WEAPON_TARGET_LENGTH: float = 0.9
+
+var current_weapon_id: String = ""
+var weapon_name: String = ""
+
 var is_crouching: bool = false
 var is_sprinting: bool = false
 var stamina: float = STAMINA_MAX
@@ -55,28 +62,209 @@ func _ready() -> void:
 		hero.position = Vector3(0, -0.9, 0)
 		hero.rotation.y = PI
 		add_child(hero)
-	_add_simple_gun()
-	_add_muzzle_flash()
+	_ensure_gun_holder()
+	apply_weapon(DEFAULT_WEAPON)
 
 
-func _add_simple_gun() -> void:
+func _ensure_gun_holder() -> void:
+	if gun_node != null and is_instance_valid(gun_node):
+		return
 	var gun := Node3D.new()
 	gun.name = "Gun"
 	gun.position = Vector3(0.35, 0.15, -0.4)
 	add_child(gun)
 	gun_node = gun
 
-	var ak_res = load("res://assets/models/ak47.glb")
-	if ak_res != null:
-		var ak = ak_res.instantiate()
-		ak.name = "AK47Model"
-		ak.scale = Vector3(0.9, 0.9, 0.9)
-		ak.position = Vector3(0, -0.08, 0)
-		gun.add_child(ak)
-		muzzle_local_pos = Vector3(0, 0.02, -0.47)
+
+func apply_weapon(weapon_id: String) -> bool:
+	_ensure_gun_holder()
+	if gun_node == null:
+		return false
+
+	for child in gun_node.get_children():
+		child.queue_free()
+	muzzle_flash = null
+	muzzle_light = null
+
+	var weapon_res_path := WEAPON_ASSET_DIR + weapon_id + ".glb"
+	var weapon_res = load(weapon_res_path)
+	if weapon_res == null and weapon_id != DEFAULT_WEAPON:
+		weapon_res_path = WEAPON_ASSET_DIR + DEFAULT_WEAPON + ".glb"
+		weapon_res = load(weapon_res_path)
+		weapon_id = DEFAULT_WEAPON
+
+	var loaded_name := weapon_id
+	if weapon_res != null:
+		var weapon_inst = weapon_res.instantiate()
+		weapon_inst.name = "WeaponModel"
+		var holder := Node3D.new()
+		holder.name = "WeaponHolder"
+		gun_node.add_child(holder)
+		holder.add_child(weapon_inst)
+		var fit := _auto_fit_weapon(holder, weapon_inst)
+		muzzle_local_pos = fit["muzzle"]
+		loaded_name = _weapon_display_name(weapon_id)
 	else:
-		_add_fallback_gun(gun)
+		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
+		loaded_name = "Fallback Gun"
+
+	current_weapon_id = weapon_id
+	weapon_name = loaded_name
+	_add_muzzle_flash()
+	print("Weapon equipped: ", weapon_name, " (", weapon_id, ")")
+	return weapon_res != null
+
+
+func _weapon_display_name(weapon_id: String) -> String:
+	match weapon_id:
+		"ak47":
+			return "AK47"
+		"m4":
+			return "M4"
+		"mp5lng":
+			return "MP5 Long"
+		"micro_uzi":
+			return "Micro Uzi"
+		"desert_eagle":
+			return "Desert Eagle"
+		"rocketla":
+			return "Rocket Launcher"
+		"sawnoff":
+			return "Sawn-off Shotgun"
+		"shotgspa":
+			return "Combat Shotgun"
+		"teargas":
+			return "Tear Gas"
+		"fire_ex":
+			return "Fire Extinguisher"
+		_:
+			return weapon_id.replace("_", " ").capitalize()
+
+
+func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
+	# Compute world AABB, then re-parent transform so model is centered on holder,
+	# scaled to a consistent target length, and oriented with its longest axis along -Z.
+	var aabb := _calc_node_aabb_relative(weapon_inst, gun_node)
+	if aabb.size == Vector3.ZERO:
+		holder.scale = Vector3.ONE
+		holder.position = Vector3.ZERO
+		holder.rotation = Vector3.ZERO
+		return {"muzzle": Vector3(0, 0.02, -0.45)}
+
+	var size := aabb.size
+	var longest_axis := 0
+	var longest := size.x
+	if size.y > longest:
+		longest = size.y
+		longest_axis = 1
+	if size.z > longest:
+		longest = size.z
+		longest_axis = 2
+	if longest <= 0.001:
+		longest = 1.0
+
+	# Orient the narrow/front end of the model toward -Z (Godot forward).
+	var front_sign := _front_sign(weapon_inst, gun_node, longest_axis, aabb)
+	var target_scale := WEAPON_TARGET_LENGTH / longest
+	holder.scale = Vector3.ONE * target_scale
+	if longest_axis == 0:
+		holder.rotation = Vector3(0, front_sign * PI / 2.0, 0)
+	elif longest_axis == 1:
+		holder.rotation = Vector3(-front_sign * PI / 2.0, 0, 0)
+	else:
+		holder.rotation = Vector3(0, 0.0 if front_sign < 0.0 else PI, 0)
+
+	# Recompute AABB after scale+rotation and center on holder.
+	holder.force_update_transform()
+	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
+	var center := aabb.position + aabb.size * 0.5
+	holder.position -= center
+
+	holder.force_update_transform()
+	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
+	var muzzle_z := aabb.position.z
+	var muzzle_y := aabb.position.y + aabb.size.y * 0.55
+	# Keep muzzle slightly in front of the model's front face.
+	return {"muzzle": Vector3(0, muzzle_y, muzzle_z - 0.02)}
+
+
+func _calc_node_aabb_relative(node: Node, relative_to: Node3D) -> AABB:
+	var found := false
+	var result := AABB()
+	var inv := relative_to.global_transform.affine_inverse()
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				var aabb: AABB = (inv * mi.global_transform) * mi.mesh.get_aabb()
+				if not found:
+					result = aabb
+					found = true
+				else:
+					result = result.merge(aabb)
+		for child in cur.get_children():
+			stack.append(child)
+	return result if found else AABB(Vector3.ZERO, Vector3.ZERO)
+
+
+func _front_sign(node: Node, relative_to: Node3D, axis: int, box: AABB) -> float:
+	var mn := _axis_component(box.position, axis)
+	var mx := mn + _axis_component(box.size, axis)
+	var band := maxf((mx - mn) * 0.08, 0.01)
+	var low_min: Array = [1e9, 1e9, 1e9]
+	var low_max: Array = [-1e9, -1e9, -1e9]
+	var high_min: Array = [1e9, 1e9, 1e9]
+	var high_max: Array = [-1e9, -1e9, -1e9]
+	var inv := relative_to.global_transform.affine_inverse()
+	_scan_end_vertices(node, inv, axis, mn, mx, band, low_min, low_max, high_min, high_max)
+	if low_max[0] < low_min[0] or high_max[0] < high_min[0]:
+		return 1.0
+	var axes: Array = [0, 1]
+	if axis == 0:
+		axes = [1, 2]
+	elif axis == 1:
+		axes = [0, 2]
+	var low_area := maxf(0.000001, (low_max[axes[0]] - low_min[axes[0]]) * (low_max[axes[1]] - low_min[axes[1]]))
+	var high_area := maxf(0.000001, (high_max[axes[0]] - high_min[axes[0]]) * (high_max[axes[1]] - high_min[axes[1]]))
+	return 1.0 if high_area < low_area else -1.0
+
+
+func _scan_end_vertices(node: Node, inv: Transform3D, axis: int, mn: float, mx: float, band: float, low_min: Array, low_max: Array, high_min: Array, high_max: Array) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			var xform := inv * mi.global_transform
+			for v in mi.mesh.get_faces():
+				var p: Vector3 = xform * v
+				var a := _axis_component(p, axis)
+				if a <= mn + band:
+					_expand_bounds(low_min, low_max, p)
+				if a >= mx - band:
+					_expand_bounds(high_min, high_max, p)
+	for child in node.get_children():
+		_scan_end_vertices(child, inv, axis, mn, mx, band, low_min, low_max, high_min, high_max)
+
+
+func _expand_bounds(mins: Array, maxs: Array, p: Vector3) -> void:
+	for i in range(3):
+		var value := _axis_component(p, i)
+		if value < mins[i]:
+			mins[i] = value
+		if value > maxs[i]:
+			maxs[i] = value
+
+
+func _axis_component(v: Vector3, axis: int) -> float:
+	match axis:
+		0:
+			return v.x
+		1:
+			return v.y
+		_:
+			return v.z
 
 
 func _add_fallback_gun(gun: Node3D) -> void:
@@ -115,6 +303,10 @@ func _add_fallback_gun(gun: Node3D) -> void:
 func _add_muzzle_flash() -> void:
 	if gun_node == null:
 		return
+	if muzzle_flash != null and is_instance_valid(muzzle_flash):
+		muzzle_flash.queue_free()
+	if muzzle_light != null and is_instance_valid(muzzle_light):
+		muzzle_light.queue_free()
 	muzzle_flash = MeshInstance3D.new()
 	var sphere := SphereMesh.new()
 	sphere.radius = 0.12
@@ -318,6 +510,10 @@ func _input(event: InputEvent) -> void:
 				end_fire()
 		elif event.keycode == KEY_Q:
 			set_ads(event.pressed)
+		elif event.keycode == KEY_G and event.pressed:
+			var hud := get_node_or_null("../HUD/UI")
+			if hud != null and hud.has_method("toggle_weapon_menu"):
+				hud.call("toggle_weapon_menu")
 
 	# Mobile: screen taps must only control the camera — fire comes from the FIRE button.
 	var mobile := OS.get_name() == "Android" or OS.get_name() == "iOS"
