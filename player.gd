@@ -5,6 +5,8 @@ extends CharacterBody3D
 
 signal shot_hit(collider: Object)
 
+const WeaponInfo = preload("res://weapon_info.gd")
+
 const WALK_SPEED: float = 4.0
 const SPRINT_SPEED: float = 7.0
 const CROUCH_SPEED: float = 2.2
@@ -29,6 +31,9 @@ const ADS_FOV: float = 45.0
 const DEFAULT_WEAPON: String = "ak47"
 const WEAPON_ASSET_DIR: String = "res://assets/guns/"
 const WEAPON_TARGET_LENGTH: float = 0.9
+# GTA weapons are authored at real-world metre scale; 0.8 keeps rifles ~0.87 m
+# and pistols ~0.20 m instead of stretching every model to the same length.
+const WEAPON_WORLD_SCALE: float = 0.8
 
 const HIP_GUN_POS: Vector3 = Vector3(0.19, -0.02, -0.50)
 const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.01, -0.50)
@@ -41,6 +46,10 @@ const FIREARM_WEAPONS: Array[String] = [
 
 var current_weapon_id: String = ""
 var weapon_name: String = ""
+# "one" (pistols / sawn-off) or "two" (rifles / launchers), from weapon.dat.
+var hold_style: String = ""
+var weapon_holder: Node3D = null
+var fitted_box: AABB = AABB()
 
 var is_crouching: bool = false
 var is_sprinting: bool = false
@@ -107,6 +116,8 @@ func apply_weapon(weapon_id: String) -> bool:
 	flash_nodes.clear()
 	muzzle_flash = null
 	muzzle_light = null
+	weapon_holder = null
+	fitted_box = AABB()
 
 	var weapon_res_path := WEAPON_ASSET_DIR + weapon_id + ".glb"
 	var weapon_res = load(weapon_res_path)
@@ -115,6 +126,11 @@ func apply_weapon(weapon_id: String) -> bool:
 		weapon_res = load(weapon_res_path)
 		weapon_id = DEFAULT_WEAPON
 
+	# weapon.dat drives the hold style (one hand for pistols/sawn-off, two for
+	# rifles/launchers) and the authoritative display name.
+	var is_firearm := _is_firearm(weapon_id)
+	var info := WeaponInfo.get_info(weapon_id)
+	var one_handed := str(info.get("hold", "")) == "one"
 	var loaded_name := weapon_id
 	if weapon_res != null:
 		var weapon_inst = weapon_res.instantiate()
@@ -123,12 +139,17 @@ func apply_weapon(weapon_id: String) -> bool:
 		holder.name = "WeaponHolder"
 		gun_node.add_child(holder)
 		holder.add_child(weapon_inst)
-		var fit := _auto_fit_weapon(holder, weapon_inst)
+		var fit := _auto_fit_weapon(holder, weapon_inst, is_firearm, one_handed)
+		weapon_holder = holder
+		fitted_box = fit.get("box", AABB())
 		muzzle_local_pos = fit["muzzle"]
 		ik_right_wrist_local = fit["wrist_right"]
 		ik_left_wrist_local = fit["wrist_left"]
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
-		loaded_name = _weapon_display_name(weapon_id)
+		if info.is_empty():
+			loaded_name = _weapon_display_name(weapon_id)
+		else:
+			loaded_name = str(info.get("name", _weapon_display_name(weapon_id)))
 	else:
 		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
@@ -136,7 +157,8 @@ func apply_weapon(weapon_id: String) -> bool:
 		ik_left_wrist_local = Vector3(0.0, -0.03, -0.2)
 		loaded_name = "Fallback Gun"
 
-	ik_enabled = weapon_res != null and _is_firearm(weapon_id)
+	ik_enabled = weapon_res != null and is_firearm
+	hold_style = str(info.get("hold", "")) if ik_enabled else ""
 	if not ik_enabled:
 		_clear_hand_ik()
 
@@ -173,9 +195,9 @@ func _weapon_display_name(weapon_id: String) -> String:
 			return weapon_id.replace("_", " ").capitalize()
 
 
-func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
-	# Compute world AABB, then re-parent transform so model is centered on holder,
-	# scaled to a consistent target length, and oriented with its longest axis along -Z.
+func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_handed: bool) -> Dictionary:
+	# Compute world AABB, then re-parent transform so the model is centered on the
+	# holder and oriented with the barrel along -Z (Godot forward).
 	var aabb := _calc_node_aabb_relative(weapon_inst, gun_node)
 	if aabb.size == Vector3.ZERO:
 		holder.scale = Vector3.ONE
@@ -185,30 +207,38 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
 			"muzzle": Vector3(0, 0.02, -0.45),
 			"wrist_right": Vector3(0.0, -0.05, 0.10),
 			"wrist_left": Vector3(0.0, -0.03, -0.18),
+			"box": AABB(),
 		}
 
-	var size := aabb.size
-	var longest_axis := 0
-	var longest := size.x
-	if size.y > longest:
-		longest = size.y
-		longest_axis = 1
-	if size.z > longest:
-		longest = size.z
-		longest_axis = 2
-	if longest <= 0.001:
-		longest = 1.0
-
-	# Orient the narrow/front end of the model toward -Z (Godot forward).
-	var front_sign := _front_sign(weapon_inst, gun_node, longest_axis, aabb)
-	var target_scale := WEAPON_TARGET_LENGTH / longest
-	holder.scale = Vector3.ONE * target_scale
-	if longest_axis == 0:
-		holder.rotation = Vector3(0, front_sign * PI / 2.0, 0)
-	elif longest_axis == 1:
-		holder.rotation = Vector3(-front_sign * PI / 2.0, 0, 0)
+	if fixed_fit:
+		# GTA firearms are authored +X forward / +Y up. A fixed +90 deg yaw maps
+		# +X onto -Z; one uniform scale keeps the real relative sizes (rifles
+		# ~0.87 m, pistols ~0.20 m) instead of stretching everything to 0.9 m.
+		holder.scale = Vector3.ONE * WEAPON_WORLD_SCALE
+		holder.rotation = Vector3(0.0, PI / 2.0, 0.0)
 	else:
-		holder.rotation = Vector3(0, 0.0 if front_sign < 0.0 else PI, 0)
+		var size := aabb.size
+		var longest_axis := 0
+		var longest := size.x
+		if size.y > longest:
+			longest = size.y
+			longest_axis = 1
+		if size.z > longest:
+			longest = size.z
+			longest_axis = 2
+		if longest <= 0.001:
+			longest = 1.0
+
+		# Orient the narrow/front end of the model toward -Z (Godot forward).
+		var front_sign := _front_sign(weapon_inst, gun_node, longest_axis, aabb)
+		var target_scale := WEAPON_TARGET_LENGTH / longest
+		holder.scale = Vector3.ONE * target_scale
+		if longest_axis == 0:
+			holder.rotation = Vector3(0, front_sign * PI / 2.0, 0)
+		elif longest_axis == 1:
+			holder.rotation = Vector3(-front_sign * PI / 2.0, 0, 0)
+		else:
+			holder.rotation = Vector3(0, 0.0 if front_sign < 0.0 else PI, 0)
 
 	# Recompute AABB after scale+rotation and center on holder.
 	holder.force_update_transform()
@@ -222,12 +252,17 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
 	# Use the real barrel tip instead of the AABB middle: on the AK the magazine
 	# hangs below the bore, so a 55%-height guess put the flash under the gun.
 	var muzzle := _find_muzzle_point(weapon_inst, gun_node, aabb)
-	var grip_y := aabb.position.y + aabb.size.y * 0.30
 	var wrist_back := clampf(aabb.size.z * 0.10, 0.04, 0.10)
 	var grip_x := aabb.get_center().x
+	var grip_y := aabb.position.y + aabb.size.y * 0.30
 	var wrist_right := Vector3(grip_x, grip_y, aabb.end.z - aabb.size.z * 0.28 + wrist_back)
 	var wrist_left := Vector3(grip_x, grip_y + aabb.size.y * 0.05, aabb.position.z + aabb.size.z * 0.42 + wrist_back)
-	return {"muzzle": muzzle, "wrist_right": wrist_right, "wrist_left": wrist_left}
+	if one_handed:
+		# Pistols/sawn-off are gripped at the back-bottom of the frame; the left
+		# arm stays down instead of reaching for a foregrip that isn't there.
+		wrist_right = Vector3(grip_x, aabb.position.y + aabb.size.y * 0.22, aabb.end.z - aabb.size.z * 0.08)
+		wrist_left = wrist_right
+	return {"muzzle": muzzle, "wrist_right": wrist_right, "wrist_left": wrist_left, "box": aabb}
 
 
 func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bool = false) -> AABB:
@@ -527,11 +562,17 @@ func _update_hand_ik() -> void:
 		_setup_hand_ik()
 		if not ik_ready:
 			return
+	# Drop last frame's overrides first so switching between one- and two-handed
+	# weapons never leaves the left arm stuck on a previous foregrip.
+	skeleton.clear_bones_global_pose_override()
 	gun_node.force_update_transform()
 	var right_world := gun_node.global_transform * ik_right_wrist_local
 	var left_world := gun_node.global_transform * ik_left_wrist_local
 	for arm in ik_arms:
-		var target := right_world if String(arm["side"]) == "R" else left_world
+		var side := String(arm["side"])
+		if side == "L" and hold_style != "two":
+			continue
+		var target := right_world if side == "R" else left_world
 		var pole_local: Vector3 = arm["pole"]
 		var pole_world := global_transform.basis * pole_local
 		_solve_arm(arm, target, pole_world)
