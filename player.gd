@@ -44,6 +44,7 @@ var flash_timer: float = 0.0
 var recoil: float = 0.0
 
 var gun_node: Node3D = null
+var flash_nodes: Array[Node3D] = []
 var muzzle_flash: MeshInstance3D = null
 var muzzle_light: OmniLight3D = null
 var muzzle_local_pos: Vector3 = Vector3(0, 0.02, -0.47)
@@ -83,6 +84,7 @@ func apply_weapon(weapon_id: String) -> bool:
 
 	for child in gun_node.get_children():
 		child.queue_free()
+	flash_nodes.clear()
 	muzzle_flash = null
 	muzzle_light = null
 
@@ -103,6 +105,7 @@ func apply_weapon(weapon_id: String) -> bool:
 		holder.add_child(weapon_inst)
 		var fit := _auto_fit_weapon(holder, weapon_inst)
 		muzzle_local_pos = fit["muzzle"]
+		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		loaded_name = _weapon_display_name(weapon_id)
 	else:
 		_add_fallback_gun(gun_node)
@@ -189,13 +192,15 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
 	return {"muzzle": Vector3(0, muzzle_y, muzzle_z - 0.02)}
 
 
-func _calc_node_aabb_relative(node: Node, relative_to: Node3D) -> AABB:
+func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bool = false) -> AABB:
 	var found := false
 	var result := AABB()
 	var inv := relative_to.global_transform.affine_inverse()
 	var stack: Array[Node] = [node]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
+		if not include_flash and _is_flash_node(cur):
+			continue
 		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
 			if mi.mesh != null:
@@ -233,6 +238,8 @@ func _front_sign(node: Node, relative_to: Node3D, axis: int, box: AABB) -> float
 
 
 func _scan_end_vertices(node: Node, inv: Transform3D, axis: int, mn: float, mx: float, band: float, low_min: Array, low_max: Array, high_min: Array, high_max: Array) -> void:
+	if _is_flash_node(node):
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
@@ -265,6 +272,76 @@ func _axis_component(v: Vector3, axis: int) -> float:
 			return v.y
 		_:
 			return v.z
+
+
+func _is_flash_node(node: Node) -> bool:
+	var node_name := String(node.name).to_lower()
+	if node_name.contains("gunflash") or node_name.contains("muzzle_flash") or node_name == "flash":
+		return true
+	if node is MeshInstance3D:
+		var mesh_inst := node as MeshInstance3D
+		if mesh_inst.mesh != null:
+			for i in range(mesh_inst.mesh.get_surface_count()):
+				var mat := mesh_inst.get_active_material(i)
+				if mat != null and String(mat.resource_name).to_lower().contains("muzzle"):
+					return true
+	return false
+
+
+func _find_flash_node(node: Node) -> Node3D:
+	if node is Node3D and _is_flash_node(node):
+		return node as Node3D
+	for child in node.get_children():
+		var found := _find_flash_node(child)
+		if found != null:
+			return found
+	return null
+
+
+func _center_flash_meshes(node: Node3D, offset: Vector3) -> void:
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			(child as MeshInstance3D).position -= offset
+		elif child is Node3D:
+			_center_flash_meshes(child as Node3D, offset)
+
+
+## The DFF exports keep the muzzle flash as a separate "gunflash" node, but the
+## node transform is missing. Put its geometry at the real muzzle, shrink it to
+## a sensible size, and leave it hidden until the weapon fires.
+func _setup_model_flash(root: Node3D, gun: Node3D, muzzle: Vector3) -> void:
+	flash_nodes.clear()
+	var flash := _find_flash_node(root)
+	if flash == null:
+		return
+	var parent := flash.get_parent() as Node3D
+	if parent == null:
+		return
+
+	flash.rotation = Vector3.ZERO
+	flash.scale = Vector3.ONE
+	flash.position = Vector3.ZERO
+	flash.force_update_transform()
+
+	var body_box := _calc_node_aabb_relative(root, gun)
+	var body_len := maxf(body_box.size.x, maxf(body_box.size.y, body_box.size.z))
+	var flash_box := _calc_node_aabb_relative(flash, parent, true)
+	if flash_box.size == Vector3.ZERO:
+		return
+	var center := flash_box.get_center()
+	var flash_size := maxf(flash_box.size.x, maxf(flash_box.size.y, flash_box.size.z))
+
+	# Move the geometry centre onto the node origin so recoil rotation stays at the muzzle.
+	_center_flash_meshes(flash, center)
+
+	var wanted := maxf(body_len * 0.30, 0.10)
+	var flash_scale := clampf(wanted / maxf(flash_size, 0.001), 0.05, 3.0)
+	var desired_global := gun.global_transform * muzzle
+	flash.position = parent.global_transform.affine_inverse() * desired_global
+	flash.scale = Vector3.ONE * flash_scale
+	flash.rotation = Vector3.ZERO
+	flash.visible = false
+	flash_nodes.append(flash)
 
 
 func _add_fallback_gun(gun: Node3D) -> void:
@@ -307,25 +384,27 @@ func _add_muzzle_flash() -> void:
 		muzzle_flash.queue_free()
 	if muzzle_light != null and is_instance_valid(muzzle_light):
 		muzzle_light.queue_free()
-	muzzle_flash = MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radius = 0.12
-	sphere.height = 0.18
-	muzzle_flash.mesh = sphere
-	var flash_mat := StandardMaterial3D.new()
-	flash_mat.albedo_color = Color(1.0, 0.8, 0.25, 1)
-	flash_mat.emission = Color(1.0, 0.6, 0.1, 1)
-	flash_mat.emission_energy_multiplier = 3.0
-	muzzle_flash.material_override = flash_mat
-	muzzle_flash.position = muzzle_local_pos
-	muzzle_flash.visible = false
-	gun_node.add_child(muzzle_flash)
+	muzzle_flash = null
+	if flash_nodes.is_empty():
+		muzzle_flash = MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.12
+		sphere.height = 0.18
+		muzzle_flash.mesh = sphere
+		var flash_mat := StandardMaterial3D.new()
+		flash_mat.albedo_color = Color(1.0, 0.8, 0.25, 1)
+		flash_mat.emission = Color(1.0, 0.6, 0.1, 1)
+		flash_mat.emission_energy_multiplier = 3.0
+		muzzle_flash.material_override = flash_mat
+		muzzle_flash.position = muzzle_local_pos
+		muzzle_flash.visible = false
+		gun_node.add_child(muzzle_flash)
 
 	muzzle_light = OmniLight3D.new()
 	muzzle_light.light_color = Color(1.0, 0.75, 0.3)
 	muzzle_light.light_energy = 3.0
 	muzzle_light.omni_range = 4.0
-	muzzle_light.position = muzzle_flash.position
+	muzzle_light.position = muzzle_local_pos
 	muzzle_light.visible = false
 	gun_node.add_child(muzzle_light)
 
@@ -401,7 +480,12 @@ func do_shoot() -> void:
 			node.call("take_damage", SHOT_DAMAGE)
 
 	flash_timer = 0.045
-	if muzzle_flash != null:
+	if not flash_nodes.is_empty():
+		for flash in flash_nodes:
+			if is_instance_valid(flash):
+				flash.visible = true
+				flash.rotation = Vector3(randf_range(-0.18, 0.18), randf_range(-0.18, 0.18), randf_range(0.0, TAU))
+	elif muzzle_flash != null:
 		muzzle_flash.visible = true
 		muzzle_flash.rotation = Vector3(randf_range(-0.4, 0.4), randf_range(0.0, TAU), randf_range(-0.4, 0.4))
 	if muzzle_light != null:
@@ -419,6 +503,10 @@ func _physics_process(delta: float) -> void:
 		if flash_timer <= 0.0:
 			if muzzle_flash != null:
 				muzzle_flash.visible = false
+			for flash in flash_nodes:
+				if is_instance_valid(flash):
+					flash.visible = false
+					flash.rotation = Vector3.ZERO
 			if muzzle_light != null:
 				muzzle_light.visible = false
 
