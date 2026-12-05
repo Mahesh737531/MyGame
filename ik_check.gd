@@ -119,7 +119,7 @@ func _check_weapon(player, wid: String) -> void:
 	var two_handed: bool = player.hold_style == "two"
 	for arm in player.ik_arms:
 		var side := String(arm["side"])
-		var active := player.ik_enabled and (side == "R" or two_handed)
+		var active: bool = bool(player.ik_enabled) and (side == "R" or two_handed)
 		var hand := int(arm["hand"])
 		var ef_pose: Transform3D = skel.get_bone_global_pose(hand)
 		if not active:
