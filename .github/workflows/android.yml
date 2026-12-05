@@ -55,6 +55,8 @@ jobs:
         run: |
           godot --version
           godot --headless --editor --quit || true
+          echo "=== headless rig check ==="
+          godot --headless --path . res://ik_check.tscn
           mkdir -p build
           godot --headless --path . --install-android-build-template \
             --export-debug "Android" build/MyGame.apk

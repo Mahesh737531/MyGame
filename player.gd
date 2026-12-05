@@ -30,6 +30,15 @@ const DEFAULT_WEAPON: String = "ak47"
 const WEAPON_ASSET_DIR: String = "res://assets/guns/"
 const WEAPON_TARGET_LENGTH: float = 0.9
 
+const HIP_GUN_POS: Vector3 = Vector3(0.19, -0.02, -0.50)
+const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.01, -0.50)
+
+const FIREARM_WEAPONS: Array[String] = [
+	"ak47", "chromegun", "colt45", "cuntgun", "desert_eagle", "flame",
+	"heatseek", "m4", "micro_uzi", "minigun", "mp5lng", "rocketla",
+	"sawnoff", "shotgspa", "silenced", "sniper", "tec9",
+]
+
 var current_weapon_id: String = ""
 var weapon_name: String = ""
 
@@ -49,6 +58,16 @@ var muzzle_flash: MeshInstance3D = null
 var muzzle_light: OmniLight3D = null
 var muzzle_local_pos: Vector3 = Vector3(0, 0.02, -0.47)
 
+# Character rig: the imported hero has a Mixamo skeleton, so the hands can be
+# driven onto the weapon grips instead of leaving the arms hanging at the sides.
+var hero_model: Node3D = null
+var skeleton: Skeleton3D = null
+var ik_ready: bool = false
+var ik_enabled: bool = false
+var ik_arms: Array[Dictionary] = []
+var ik_right_wrist_local: Vector3 = Vector3(0.0, -0.05, 0.10)
+var ik_left_wrist_local: Vector3 = Vector3(0.0, -0.03, -0.18)
+
 @onready var joystick: Control = get_node_or_null("../HUD/UI/VirtualJoystick")
 @onready var camera_rig: Node3D = get_node_or_null("../CameraRig")
 @onready var camera: Camera3D = get_node_or_null("../CameraRig/SpringArm3D/Camera3D")
@@ -58,12 +77,13 @@ func _ready() -> void:
 	add_to_group("player")
 	var hero_res = load("res://assets/models/blocky_01_hero.glb")
 	if hero_res != null:
-		var hero = hero_res.instantiate()
-		hero.name = "HeroModel"
-		hero.position = Vector3(0, -0.9, 0)
-		hero.rotation.y = PI
-		add_child(hero)
+		hero_model = hero_res.instantiate() as Node3D
+		hero_model.name = "HeroModel"
+		hero_model.position = Vector3(0, -0.9, 0)
+		hero_model.rotation.y = PI
+		add_child(hero_model)
 	_ensure_gun_holder()
+	_setup_hand_ik()
 	apply_weapon(DEFAULT_WEAPON)
 
 
@@ -72,7 +92,7 @@ func _ensure_gun_holder() -> void:
 		return
 	var gun := Node3D.new()
 	gun.name = "Gun"
-	gun.position = Vector3(0.35, 0.15, -0.4)
+	gun.position = HIP_GUN_POS
 	add_child(gun)
 	gun_node = gun
 
@@ -105,12 +125,20 @@ func apply_weapon(weapon_id: String) -> bool:
 		holder.add_child(weapon_inst)
 		var fit := _auto_fit_weapon(holder, weapon_inst)
 		muzzle_local_pos = fit["muzzle"]
+		ik_right_wrist_local = fit["wrist_right"]
+		ik_left_wrist_local = fit["wrist_left"]
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		loaded_name = _weapon_display_name(weapon_id)
 	else:
 		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
+		ik_right_wrist_local = Vector3(0.0, -0.05, 0.1)
+		ik_left_wrist_local = Vector3(0.0, -0.03, -0.2)
 		loaded_name = "Fallback Gun"
+
+	ik_enabled = weapon_res != null and _is_firearm(weapon_id)
+	if not ik_enabled:
+		_clear_hand_ik()
 
 	current_weapon_id = weapon_id
 	weapon_name = loaded_name
@@ -153,7 +181,11 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
 		holder.scale = Vector3.ONE
 		holder.position = Vector3.ZERO
 		holder.rotation = Vector3.ZERO
-		return {"muzzle": Vector3(0, 0.02, -0.45)}
+		return {
+			"muzzle": Vector3(0, 0.02, -0.45),
+			"wrist_right": Vector3(0.0, -0.05, 0.10),
+			"wrist_left": Vector3(0.0, -0.03, -0.18),
+		}
 
 	var size := aabb.size
 	var longest_axis := 0
@@ -186,10 +218,16 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node) -> Dictionary:
 
 	holder.force_update_transform()
 	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
-	var muzzle_z := aabb.position.z
-	var muzzle_y := aabb.position.y + aabb.size.y * 0.55
-	# Keep muzzle slightly in front of the model's front face.
-	return {"muzzle": Vector3(0, muzzle_y, muzzle_z - 0.02)}
+
+	# Use the real barrel tip instead of the AABB middle: on the AK the magazine
+	# hangs below the bore, so a 55%-height guess put the flash under the gun.
+	var muzzle := _find_muzzle_point(weapon_inst, gun_node, aabb)
+	var grip_y := aabb.position.y + aabb.size.y * 0.30
+	var wrist_back := clampf(aabb.size.z * 0.10, 0.04, 0.10)
+	var grip_x := aabb.get_center().x
+	var wrist_right := Vector3(grip_x, grip_y, aabb.end.z - aabb.size.z * 0.28 + wrist_back)
+	var wrist_left := Vector3(grip_x, grip_y + aabb.size.y * 0.05, aabb.position.z + aabb.size.z * 0.42 + wrist_back)
+	return {"muzzle": muzzle, "wrist_right": wrist_right, "wrist_left": wrist_left}
 
 
 func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bool = false) -> AABB:
@@ -213,6 +251,36 @@ func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bo
 		for child in cur.get_children():
 			stack.append(child)
 	return result if found else AABB(Vector3.ZERO, Vector3.ZERO)
+
+
+## Average the vertices in the front slice of the model (the barrel crown) so the
+## flash sits on the bore axis instead of somewhere in the middle of the body.
+func _find_muzzle_point(node: Node, relative_to: Node3D, box: AABB) -> Vector3:
+	var inv := relative_to.global_transform.affine_inverse()
+	var front_z := box.position.z
+	var band := maxf(box.size.z * 0.025, 0.008)
+	var sum := Vector3.ZERO
+	var count := 0
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if _is_flash_node(cur):
+			continue
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				var xform := inv * mi.global_transform
+				for v in mi.mesh.get_faces():
+					var p: Vector3 = xform * v
+					if p.z <= front_z + band:
+						sum += p
+						count += 1
+		for child in cur.get_children():
+			stack.append(child)
+	if count == 0:
+		return Vector3(0.0, box.position.y + box.size.y * 0.55, front_z - 0.02)
+	var tip := sum / float(count)
+	return Vector3(tip.x, tip.y, front_z - maxf(box.size.z * 0.01, 0.005))
 
 
 func _front_sign(node: Node, relative_to: Node3D, axis: int, box: AABB) -> float:
@@ -333,15 +401,191 @@ func _setup_model_flash(root: Node3D, gun: Node3D, muzzle: Vector3) -> void:
 
 	# Move the geometry centre onto the node origin so recoil rotation stays at the muzzle.
 	_center_flash_meshes(flash, center)
+	_tune_flash_materials(flash)
 
-	var wanted := maxf(body_len * 0.30, 0.10)
+	var wanted := maxf(body_len * 0.16, 0.08)
 	var flash_scale := clampf(wanted / maxf(flash_size, 0.001), 0.05, 3.0)
 	var desired_global := gun.global_transform * muzzle
 	flash.position = parent.global_transform.affine_inverse() * desired_global
 	flash.scale = Vector3.ONE * flash_scale
 	flash.rotation = Vector3.ZERO
+	flash.force_update_transform()
 	flash.visible = false
 	flash_nodes.append(flash)
+
+
+## The GTA flash texture is meant to be added on top of the scene; without this
+## the imported BLEND material can look like a dark card instead of a flash.
+func _tune_flash_materials(node: Node) -> void:
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			if mi.mesh != null:
+				for i in range(mi.mesh.get_surface_count()):
+					var mat := mi.get_active_material(i)
+					if mat is BaseMaterial3D:
+						var tuned := (mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+						tuned.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+						tuned.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						tuned.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+						tuned.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mi.set_surface_override_material(i, tuned)
+		elif child is Node3D:
+			_tune_flash_materials(child)
+
+
+func _is_firearm(weapon_id: String) -> bool:
+	return FIREARM_WEAPONS.has(weapon_id)
+
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found != null:
+			return found
+	return null
+
+
+func _find_bone_index(skel: Skeleton3D, wanted: String) -> int:
+	var target := wanted.to_lower()
+	for i in range(skel.get_bone_count()):
+		var bone_name := String(skel.get_bone_name(i)).to_lower()
+		# Importers may keep "mixamorig:RightArm" or sanitize it to
+		# "mixamorig_RightArm"; suffix matching handles both.
+		if bone_name == target or bone_name.ends_with(target):
+			return i
+	return -1
+
+
+func _setup_hand_ik() -> void:
+	if hero_model == null:
+		return
+	skeleton = _find_skeleton(hero_model)
+	if skeleton == null:
+		return
+	ik_arms.clear()
+	var right := _make_ik_arm("R")
+	if not right.is_empty():
+		ik_arms.append(right)
+	var left := _make_ik_arm("L")
+	if not left.is_empty():
+		ik_arms.append(left)
+	ik_ready = not ik_arms.is_empty()
+
+
+func _make_ik_arm(side: String) -> Dictionary:
+	var prefix := "Right" if side == "R" else "Left"
+	var shoulder := _find_bone_index(skeleton, prefix + "Shoulder")
+	var upper := _find_bone_index(skeleton, prefix + "Arm")
+	var fore := _find_bone_index(skeleton, prefix + "ForeArm")
+	var hand := _find_bone_index(skeleton, prefix + "Hand")
+	if shoulder < 0 or upper < 0 or fore < 0 or hand < 0:
+		return {}
+
+	var shoulder_rest := skeleton.get_bone_global_rest(shoulder)
+	var upper_rest := skeleton.get_bone_global_rest(upper)
+	var fore_rest := skeleton.get_bone_global_rest(fore)
+	var hand_rest := skeleton.get_bone_global_rest(hand)
+	var shoulder_dir := (upper_rest.origin - shoulder_rest.origin).normalized()
+	var upper_dir := (fore_rest.origin - upper_rest.origin).normalized()
+	var fore_dir := (hand_rest.origin - fore_rest.origin).normalized()
+	var pole := Vector3(0.7, -1.0, 0.1) if side == "R" else Vector3(-0.7, -1.0, 0.1)
+	return {
+		"side": side,
+		"shoulder": shoulder,
+		"upper": upper,
+		"fore": fore,
+		"hand": hand,
+		"shoulder_rest": shoulder_rest,
+		"upper_rest": upper_rest,
+		"fore_rest": fore_rest,
+		"hand_rest": hand_rest,
+		"shoulder_dir_rest": shoulder_dir,
+		"upper_dir_rest": upper_dir,
+		"fore_dir_rest": fore_dir,
+		"shoulder_len": shoulder_rest.origin.distance_to(upper_rest.origin),
+		"upper_len": upper_rest.origin.distance_to(fore_rest.origin),
+		"fore_len": fore_rest.origin.distance_to(hand_rest.origin),
+		"pole": pole,
+	}
+
+
+func _clear_hand_ik() -> void:
+	if skeleton != null:
+		skeleton.clear_bones_global_pose_override()
+
+
+## Two-bone IK (clavicle -> upper arm -> forearm -> hand) that reaches for the
+## wrist targets on the weapon. Without this the hero's arms stay down at the
+## sides and the gun floats in front of the chest by itself.
+func _update_hand_ik() -> void:
+	if not ik_enabled or gun_node == null:
+		return
+	if not ik_ready:
+		_setup_hand_ik()
+		if not ik_ready:
+			return
+	gun_node.force_update_transform()
+	var right_world := gun_node.global_transform * ik_right_wrist_local
+	var left_world := gun_node.global_transform * ik_left_wrist_local
+	for arm in ik_arms:
+		var target := right_world if String(arm["side"]) == "R" else left_world
+		var pole_local: Vector3 = arm["pole"]
+		var pole_world := global_transform.basis * pole_local
+		_solve_arm(arm, target, pole_world)
+	skeleton.force_update_all_bone_transforms()
+
+
+func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3) -> void:
+	var skel_xform := skeleton.global_transform
+	var skel_inv := skel_xform.affine_inverse()
+	var target := skel_inv * target_world
+
+	var shoulder_rest: Transform3D = arm["shoulder_rest"]
+	var upper_rest: Transform3D = arm["upper_rest"]
+	var fore_rest: Transform3D = arm["fore_rest"]
+	var hand_rest: Transform3D = arm["hand_rest"]
+	var shoulder_dir_rest: Vector3 = arm["shoulder_dir_rest"]
+	var upper_dir_rest: Vector3 = arm["upper_dir_rest"]
+	var fore_dir_rest: Vector3 = arm["fore_dir_rest"]
+
+	# Swing the clavicles forward so both arm roots come toward the chest.
+	var shoulder_world := (global_transform.basis * Vector3(0.0, -0.12, -1.0)).normalized()
+	var shoulder_dir := (skel_inv.basis * shoulder_world).normalized()
+	var shoulder_basis := Basis(Quaternion(shoulder_dir_rest, shoulder_dir)) * shoulder_rest.basis
+	skeleton.set_bone_global_pose_override(int(arm["shoulder"]), Transform3D(shoulder_basis, shoulder_rest.origin), 1.0, true)
+	var arm_root := shoulder_rest.origin + shoulder_dir * float(arm["shoulder_len"])
+
+	var upper_len := float(arm["upper_len"])
+	var fore_len := float(arm["fore_len"])
+	var to_target := target - arm_root
+	var distance := to_target.length()
+	var dir := to_target / distance if distance > 0.0001 else Vector3(0.0, 0.0, -1.0)
+	var reach := clampf(distance, absf(upper_len - fore_len) + 0.001, upper_len + fore_len - 0.001)
+	var along := (upper_len * upper_len - fore_len * fore_len + reach * reach) / (2.0 * reach)
+	var height := sqrt(maxf(upper_len * upper_len - along * along, 0.0))
+
+	var pole := (skel_inv.basis * pole_world).normalized()
+	var bend := pole - dir * pole.dot(dir)
+	if bend.length_squared() < 0.000001:
+		bend = dir.cross(Vector3.UP)
+		if bend.length_squared() < 0.000001:
+			bend = dir.cross(Vector3.RIGHT)
+	bend = bend.normalized()
+
+	var elbow := arm_root + dir * along + bend * height
+	var wrist := arm_root + dir * reach
+	var upper_basis := Basis(Quaternion(upper_dir_rest, (elbow - arm_root).normalized())) * upper_rest.basis
+	skeleton.set_bone_global_pose_override(int(arm["upper"]), Transform3D(upper_basis, arm_root), 1.0, true)
+
+	var fore_dir := (wrist - elbow).normalized()
+	var fore_rotation := Quaternion(fore_dir_rest, fore_dir)
+	var fore_basis := Basis(fore_rotation) * fore_rest.basis
+	skeleton.set_bone_global_pose_override(int(arm["fore"]), Transform3D(fore_basis, elbow), 1.0, true)
+	var hand_basis := Basis(fore_rotation) * hand_rest.basis
+	skeleton.set_bone_global_pose_override(int(arm["hand"]), Transform3D(hand_basis, wrist), 1.0, true)
 
 
 func _add_fallback_gun(gun: Node3D) -> void:
@@ -512,9 +756,10 @@ func _physics_process(delta: float) -> void:
 
 	recoil = move_toward(recoil, 0.0, 1.5 * delta)
 	if gun_node != null:
-		var gun_target := Vector3(0.0, -0.05, -0.28) if is_ads else Vector3(0.35, 0.15, -0.4)
+		var gun_target := ADS_GUN_POS if is_ads else HIP_GUN_POS
 		gun_node.position = gun_node.position.lerp(gun_target, 12.0 * delta)
 		gun_node.rotation.x = -recoil
+	_update_hand_ik()
 
 	if camera_rig != null:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
