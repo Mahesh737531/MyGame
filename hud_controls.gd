@@ -9,6 +9,7 @@ const WeaponCatalog = preload("res://weapon_catalog.gd")
 @onready var weapon_menu: Control = get_node_or_null("WeaponMenu") as Control
 @onready var weapon_list: VBoxContainer = get_node_or_null("WeaponMenu/Panel/VBox/Scroll/WeaponList") as VBoxContainer
 @onready var current_weapon_label: Label = get_node_or_null("CurrentWeapon") as Label
+@onready var ammo_label: Label = get_node_or_null("Ammo") as Label
 
 var _weapon_menu_built: bool = false
 
@@ -38,6 +39,9 @@ func _ready() -> void:
 	var guns_btn := get_node_or_null("BtnGuns")
 	if guns_btn != null and guns_btn is BaseButton:
 		guns_btn.pressed.connect(toggle_weapon_menu)
+	var reload_btn := get_node_or_null("BtnReload")
+	if reload_btn != null and reload_btn is BaseButton:
+		reload_btn.pressed.connect(_on_reload)
 	var close_btn := get_node_or_null("WeaponMenu/Panel/VBox/BtnClose")
 	if close_btn != null and close_btn is BaseButton:
 		close_btn.pressed.connect(close_weapon_menu)
@@ -51,6 +55,8 @@ func _process(_delta: float) -> void:
 		stamina_bar.value = player.stamina
 	if current_weapon_label != null and player != null and "weapon_name" in player:
 		current_weapon_label.text = "WEAPON: " + str(player.weapon_name).to_upper()
+	if ammo_label != null and player != null and player.has_method("get_status_text"):
+		ammo_label.text = "AMMO: " + str(player.call("get_status_text"))
 	if crosshair != null and player != null and "is_ads" in player:
 		if player.is_ads:
 			crosshair.text = "·"
@@ -142,6 +148,11 @@ func _on_fire_down() -> void:
 func _on_fire_up() -> void:
 	if player != null and player.has_method("end_fire"):
 		player.end_fire()
+
+
+func _on_reload() -> void:
+	if player != null and player.has_method("reload"):
+		player.reload()
 
 
 ## PUBG-style: while holding FIRE, sliding the finger also aims the camera.

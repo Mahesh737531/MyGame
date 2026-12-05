@@ -30,13 +30,16 @@ const ADS_FOV: float = 45.0
 
 const DEFAULT_WEAPON: String = "ak47"
 const WEAPON_ASSET_DIR: String = "res://assets/guns/"
-const WEAPON_TARGET_LENGTH: float = 0.9
+const HERO_MODEL_PATH: String = "res://assets/models/player.glb"
+const HERO_FALLBACK_PATH: String = "res://assets/models/blocky_01_hero.glb"
 # GTA weapons are authored at real-world metre scale; 0.8 keeps rifles ~0.87 m
 # and pistols ~0.20 m instead of stretching every model to the same length.
 const WEAPON_WORLD_SCALE: float = 0.8
 
-const HIP_GUN_POS: Vector3 = Vector3(0.19, -0.02, -0.50)
-const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.01, -0.50)
+const HIP_GUN_POS: Vector3 = Vector3(0.04, 0.26, -0.25)
+const ADS_GUN_POS: Vector3 = Vector3(0.03, 0.30, -0.30)
+
+const ProjectileScene = preload("res://projectile.gd")
 
 const FIREARM_WEAPONS: Array[String] = [
 	"ak47", "chromegun", "colt45", "cuntgun", "desert_eagle", "flame",
@@ -46,10 +49,28 @@ const FIREARM_WEAPONS: Array[String] = [
 
 var current_weapon_id: String = ""
 var weapon_name: String = ""
-# "one" (pistols / sawn-off) or "two" (rifles / launchers), from weapon.dat.
+var weapon_category: String = ""
+# "one" (pistols / sawn-off / melee / thrown) or "two" (rifles / launchers).
 var hold_style: String = ""
 var weapon_holder: Node3D = null
 var fitted_box: AABB = AABB()
+
+# Per-weapon combat state (GTA weapon.dat / melee.dat driven).
+var info: Dictionary = {}
+var clip_ammo: int = 0
+var clip_max: int = 0
+var is_auto: bool = false
+var is_reloading: bool = false
+var reload_timer: float = 0.0
+var reload_time: float = 1.6
+var _combo_index: int = 0
+var _combo_timer: float = 0.0
+
+# Hero animation state.
+var anim_player: AnimationPlayer = null
+var _anim_name: String = ""
+var _action_time: float = 0.0
+var _moving: bool = false
 
 var is_crouching: bool = false
 var is_sprinting: bool = false
@@ -84,13 +105,16 @@ var ik_left_wrist_local: Vector3 = Vector3(0.0, -0.03, -0.18)
 
 func _ready() -> void:
 	add_to_group("player")
-	var hero_res = load("res://assets/models/blocky_01_hero.glb")
+	var hero_res = load(HERO_MODEL_PATH)
+	if hero_res == null:
+		hero_res = load(HERO_FALLBACK_PATH)
 	if hero_res != null:
 		hero_model = hero_res.instantiate() as Node3D
 		hero_model.name = "HeroModel"
 		hero_model.position = Vector3(0, -0.9, 0)
 		hero_model.rotation.y = PI
 		add_child(hero_model)
+	_setup_animations()
 	_ensure_gun_holder()
 	_setup_hand_ik()
 	apply_weapon(DEFAULT_WEAPON)
@@ -129,8 +153,13 @@ func apply_weapon(weapon_id: String) -> bool:
 	# weapon.dat drives the hold style (one hand for pistols/sawn-off, two for
 	# rifles/launchers) and the authoritative display name.
 	var is_firearm := _is_firearm(weapon_id)
-	var info := WeaponInfo.get_info(weapon_id)
-	var one_handed := str(info.get("hold", "")) == "one"
+	info = WeaponInfo.get_info(weapon_id)
+	weapon_category = str(info.get("category", ""))
+	var hold_from_data := str(info.get("hold", ""))
+	var one_handed := is_firearm and hold_from_data == "one"
+	if not is_firearm:
+		# Melee/thrown/equipment are all held in the right hand only.
+		one_handed = true
 	var loaded_name := weapon_id
 	if weapon_res != null:
 		var weapon_inst = weapon_res.instantiate()
@@ -147,52 +176,60 @@ func apply_weapon(weapon_id: String) -> bool:
 		ik_left_wrist_local = fit["wrist_left"]
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		if info.is_empty():
-			loaded_name = _weapon_display_name(weapon_id)
+			loaded_name = WeaponInfo.get_display_name(weapon_id)
 		else:
-			loaded_name = str(info.get("name", _weapon_display_name(weapon_id)))
+			loaded_name = str(info.get("name", WeaponInfo.get_display_name(weapon_id)))
 	else:
 		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
 		ik_right_wrist_local = Vector3(0.0, -0.05, 0.1)
 		ik_left_wrist_local = Vector3(0.0, -0.03, -0.2)
 		loaded_name = "Fallback Gun"
+		weapon_category = "Firearms"
 
-	ik_enabled = weapon_res != null and is_firearm
-	hold_style = str(info.get("hold", "")) if ik_enabled else ""
-	if not ik_enabled:
+	# Firearms, melee and thrown models are all driven onto the hero's hands;
+	# equipment icons just float at the chest anchor.
+	var grips_two_hands := is_firearm and hold_from_data == "two"
+	var use_ik := weapon_res != null and (is_firearm or weapon_category == "Melee" or weapon_category == "Thrown")
+	ik_enabled = use_ik
+	if use_ik:
+		hold_style = "two" if grips_two_hands else "one"
+	else:
+		hold_style = ""
 		_clear_hand_ik()
 
 	current_weapon_id = weapon_id
 	weapon_name = loaded_name
+	_setup_combat_state()
 	_add_muzzle_flash()
 	print("Weapon equipped: ", weapon_name, " (", weapon_id, ")")
 	return weapon_res != null
 
 
-func _weapon_display_name(weapon_id: String) -> String:
-	match weapon_id:
-		"ak47":
-			return "AK47"
-		"m4":
-			return "M4"
-		"mp5lng":
-			return "MP5 Long"
-		"micro_uzi":
-			return "Micro Uzi"
-		"desert_eagle":
-			return "Desert Eagle"
-		"rocketla":
-			return "Rocket Launcher"
-		"sawnoff":
-			return "Sawn-off Shotgun"
-		"shotgspa":
-			return "Combat Shotgun"
-		"teargas":
-			return "Tear Gas"
-		"fire_ex":
-			return "Fire Extinguisher"
+## Load GTA clip size, fire mode and reload duration for the equipped weapon.
+func _setup_combat_state() -> void:
+	clip_max = int(info.get("clip", 0))
+	clip_ammo = clip_max
+	is_auto = bool(info.get("auto", false))
+	is_reloading = false
+	reload_timer = 0.0
+	reload_time = _reload_time_for()
+	_combo_index = 0
+	_combo_timer = 0.0
+	_anim_name = ""
+	_action_time = 0.0
+
+
+func _reload_time_for() -> float:
+	match current_weapon_id:
+		"chromegun", "sawnoff", "shotgspa":
+			return 2.3
+		"cuntgun", "sniper":
+			return 2.0
+		"rocketla", "heatseek", "minigun":
+			return 2.8
 		_:
-			return weapon_id.replace("_", " ").capitalize()
+			return 1.6
 
 
 func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_handed: bool) -> Dictionary:
@@ -231,8 +268,10 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 
 		# Orient the narrow/front end of the model toward -Z (Godot forward).
 		var front_sign := _front_sign(weapon_inst, gun_node, longest_axis, aabb)
-		var target_scale := WEAPON_TARGET_LENGTH / longest
-		holder.scale = Vector3.ONE * target_scale
+		# For melee gear the narrow end is the handle: keep it at the rear where
+		# the right hand grips, and point the heavy/striking end forward.
+		front_sign = -front_sign
+		holder.scale = Vector3.ONE * WEAPON_WORLD_SCALE
 		if longest_axis == 0:
 			holder.rotation = Vector3(0, front_sign * PI / 2.0, 0)
 		elif longest_axis == 1:
@@ -252,15 +291,18 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 	# Use the real barrel tip instead of the AABB middle: on the AK the magazine
 	# hangs below the bore, so a 55%-height guess put the flash under the gun.
 	var muzzle := _find_muzzle_point(weapon_inst, gun_node, aabb)
-	var wrist_back := clampf(aabb.size.z * 0.10, 0.04, 0.10)
+	var length := aabb.size.z
+	var height := aabb.size.y
 	var grip_x := aabb.get_center().x
-	var grip_y := aabb.position.y + aabb.size.y * 0.30
-	var wrist_right := Vector3(grip_x, grip_y, aabb.end.z - aabb.size.z * 0.28 + wrist_back)
-	var wrist_left := Vector3(grip_x, grip_y + aabb.size.y * 0.05, aabb.position.z + aabb.size.z * 0.42 + wrist_back)
+	var rear := aabb.end.z
+	# GTA hands sit just under the bore; keep the grip close to the weapon axis.
+	var grip_y := clampf(-0.2 * height, -0.06, 0.02)
+	# Right hand at 0.35 of the body from the rear (0.28 for pistols/sawn-off),
+	# left hand at 0.55 of the body from the rear.
+	var right_frac := 0.28 if one_handed else 0.35
+	var wrist_right := Vector3(grip_x, grip_y, rear - right_frac * length)
+	var wrist_left := Vector3(grip_x, grip_y + height * 0.03, rear - 0.55 * length)
 	if one_handed:
-		# Pistols/sawn-off are gripped at the back-bottom of the frame; the left
-		# arm stays down instead of reaching for a foregrip that isn't there.
-		wrist_right = Vector3(grip_x, aabb.position.y + aabb.size.y * 0.22, aabb.end.z - aabb.size.z * 0.08)
 		wrist_left = wrist_right
 	return {"muzzle": muzzle, "wrist_right": wrist_right, "wrist_left": wrist_left, "box": aabb}
 
@@ -483,14 +525,116 @@ func _find_skeleton(node: Node) -> Skeleton3D:
 	return null
 
 
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_animation_player(child)
+		if found != null:
+			return found
+	return null
+
+
+func _setup_animations() -> void:
+	anim_player = null
+	if hero_model != null:
+		anim_player = _find_animation_player(hero_model)
+	if anim_player == null:
+		return
+	# Start in the neutral idle so the arms are not stuck mid-action.
+	_play_animation("Idle")
+
+
+## Find an imported clip by short name. Handles "CharacterArmature|Walk" and
+## Mixamo's "mixamorig|Walk" / unprefixed names.
+func _find_animation_clip(token: String) -> String:
+	if anim_player == null:
+		return ""
+	var wanted := token.to_lower()
+	var names := anim_player.get_animation_list()
+	var prefix_match := ""
+	for raw in names:
+		var clip := String(raw)
+		var short := clip
+		if short.contains("|"):
+			short = short.substr(short.rfind("|") + 1)
+		var lower := short.to_lower()
+		if lower == wanted:
+			return clip
+		if prefix_match == "" and lower.begins_with(wanted):
+			prefix_match = clip
+	if prefix_match != "":
+		return prefix_match
+	for raw in names:
+		var clip := String(raw)
+		if clip.to_lower().contains(wanted):
+			return clip
+	return ""
+
+
+func _play_animation(token: String, one_shot: bool = false) -> bool:
+	if anim_player == null:
+		return false
+	var clip := _find_animation_clip(token)
+	if clip == "":
+		return false
+	if clip == _anim_name and anim_player.is_playing() and not one_shot:
+		return true
+	anim_player.play(clip, 0.15)
+	_anim_name = clip
+	if one_shot:
+		var anim := anim_player.get_animation(clip)
+		_action_time = 0.7
+		if anim != null:
+			_action_time = minf(anim.length, 0.7)
+		anim_player.seek(0.0, true)
+	return true
+
+
+func _update_animations(delta: float) -> void:
+	if anim_player == null:
+		return
+	if _action_time > 0.0:
+		_action_time -= delta
+		if _action_time > 0.0:
+			return
+		_anim_name = ""
+	if is_firing and _is_firearm(current_weapon_id) and not is_reloading:
+		_play_animation("Gun_Shoot")
+		return
+	if _moving:
+		if is_sprinting:
+			_play_animation("Run")
+		else:
+			_play_animation("Walk")
+	else:
+		_play_animation("Idle")
+
+
 func _find_bone_index(skel: Skeleton3D, wanted: String) -> int:
 	var target := wanted.to_lower()
 	for i in range(skel.get_bone_count()):
 		var bone_name := String(skel.get_bone_name(i)).to_lower()
-		# Importers may keep "mixamorig:RightArm" or sanitize it to
-		# "mixamorig_RightArm"; suffix matching handles both.
-		if bone_name == target or bone_name.ends_with(target):
+		# Importers may keep "mixamorig:RightArm", sanitise it to
+		# "mixamorig_RightArm", or use Blender's "Armature|RightArm".
+		if bone_name == target:
 			return i
+		if bone_name.ends_with(":" + target) or bone_name.ends_with("_" + target) \
+				or bone_name.ends_with("|" + target) or bone_name.ends_with(" " + target):
+			return i
+	# Last resort for importers that strip the namespace entirely.
+	for i in range(skel.get_bone_count()):
+		var bone_name := String(skel.get_bone_name(i)).to_lower()
+		if bone_name.ends_with(target):
+			return i
+	return -1
+
+
+func _find_bone_any(skel: Skeleton3D, candidates: Array) -> int:
+	for wanted in candidates:
+		var idx := _find_bone_index(skel, str(wanted))
+		if idx >= 0:
+			return idx
 	return -1
 
 
@@ -512,10 +656,13 @@ func _setup_hand_ik() -> void:
 
 func _make_ik_arm(side: String) -> Dictionary:
 	var prefix := "Right" if side == "R" else "Left"
-	var shoulder := _find_bone_index(skeleton, prefix + "Shoulder")
-	var upper := _find_bone_index(skeleton, prefix + "Arm")
-	var fore := _find_bone_index(skeleton, prefix + "ForeArm")
-	var hand := _find_bone_index(skeleton, prefix + "Hand")
+	var suffix := "." + side
+	# New hero uses Shoulder.R / UpperArm.R / LowerArm.R / Wrist.R; Mixamo
+	# exports use RightShoulder / RightArm / RightForeArm / RightHand.
+	var shoulder := _find_bone_any(skeleton, ["Shoulder" + suffix, "Clavicle" + suffix, prefix + "Shoulder", prefix + "Clavicle"])
+	var upper := _find_bone_any(skeleton, ["UpperArm" + suffix, prefix + "Arm", prefix + "UpperArm", "Arm" + suffix])
+	var fore := _find_bone_any(skeleton, ["LowerArm" + suffix, prefix + "ForeArm", prefix + "LowerArm", "ForeArm" + suffix])
+	var hand := _find_bone_any(skeleton, ["Wrist" + suffix, prefix + "Hand", prefix + "Wrist", "Hand" + suffix])
 	if shoulder < 0 or upper < 0 or fore < 0 or hand < 0:
 		return {}
 
@@ -728,21 +875,58 @@ func set_ads(value: bool) -> void:
 
 func begin_fire() -> void:
 	is_firing = true
-	do_shoot()
+	_perform_attack()
 
 
 func end_fire() -> void:
 	is_firing = false
 
 
-func do_shoot() -> void:
-	if fire_timer > 0.0 or camera == null:
+func _perform_attack() -> void:
+	if fire_timer > 0.0 or is_reloading:
 		return
-	fire_timer = FIRE_INTERVAL
+	match weapon_category:
+		"Firearms":
+			do_shoot()
+		"Melee":
+			do_melee_attack()
+		"Thrown":
+			do_throw()
+		_:
+			pass
 
+
+func do_shoot() -> void:
+	if camera == null:
+		return
+	if clip_max > 0 and clip_ammo <= 0:
+		reload()
+		return
+	fire_timer = float(info.get("fire_interval", FIRE_INTERVAL))
+	if clip_max > 0:
+		clip_ammo = maxi(0, clip_ammo - 1)
+
+	var projectile: Dictionary = info.get("projectile", {})
+	if not projectile.is_empty():
+		_spawn_weapon_projectile(projectile)
+	else:
+		var pellets := maxi(1, int(info.get("pellets", 1)))
+		for _i in range(pellets):
+			_fire_hitscan()
+
+	_show_muzzle_flash()
+	_play_animation("Gun_Shoot")
+	recoil = 0.06 if is_ads else 0.14
+
+
+func _fire_hitscan() -> void:
+	if camera == null:
+		return
 	var basis := camera.global_transform.basis
 	var dir := -basis.z
-	var spread_deg := ADS_SPREAD_DEG if is_ads else HIP_SPREAD_DEG
+	var spread_deg := float(info.get("ads_spread", ADS_SPREAD_DEG)) if is_ads else float(info.get("hip_spread", HIP_SPREAD_DEG))
+	# weapon.dat accuracy is a multiplier; keep the result playable on a phone.
+	spread_deg = clampf(spread_deg, 0.05, 9.0)
 	var spread := tan(deg_to_rad(spread_deg))
 	var offset := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0))
 	if offset.length() > 1.0:
@@ -750,20 +934,161 @@ func do_shoot() -> void:
 	dir = (dir + basis.x * offset.x * spread + basis.y * offset.y * spread).normalized()
 
 	var from := camera.global_position
-	var to := from + dir * RAY_LENGTH
+	var max_range := maxf(float(info.get("range", RAY_LENGTH)), 20.0)
+	var to := from + dir * max_range
 	var query := PhysicsRayQueryParameters3D.create(from, to)
-	query.exclude = [self]
+	query.exclude = [get_rid()]
 	var result := get_world_3d().direct_space_state.intersect_ray(query)
 	if result.is_empty():
-		print("Shot: miss")
-	else:
-		var collider: Object = result.collider
-		print("Shot hit: ", collider)
-		shot_hit.emit(collider)
-		var node := collider as Node
-		if node != null and node.is_in_group("zombie") and node.has_method("take_damage"):
-			node.call("take_damage", SHOT_DAMAGE)
+		return
+	var collider: Object = result.collider
+	shot_hit.emit(collider)
+	var node := collider as Node
+	if node != null and node.is_in_group("zombie") and node.has_method("take_damage"):
+		node.call("take_damage", int(info.get("shot_damage", SHOT_DAMAGE)))
 
+
+func do_melee_attack() -> void:
+	var melee: Dictionary = info.get("melee", {})
+	var damage := int(melee.get("damage", info.get("shot_damage", 10)))
+	var radius := float(melee.get("radius", 0.5))
+	var reach := float(melee.get("range", info.get("range", 1.6)))
+
+	if _combo_timer <= 0.0:
+		_combo_index = 0
+	var attacks: Array = []
+	for entry in melee.get("attacks", []):
+		if String(entry.get("kind", "")).begins_with("ATTACK"):
+			attacks.append(entry)
+	if not attacks.is_empty():
+		var attack: Dictionary = attacks[_combo_index % attacks.size()]
+		damage = int(attack.get("damage", damage))
+		radius = float(attack.get("radius", radius))
+		_combo_index = (_combo_index + 1) % attacks.size()
+	_combo_timer = 1.2
+	fire_timer = float(info.get("fire_interval", 0.48))
+
+	_play_animation(str(melee.get("anim", "Sword_Slash")), true)
+	recoil = 0.08
+	_melee_hit(damage, reach, radius)
+	print("Melee: ", current_weapon_id, " dmg=", damage)
+
+
+func _melee_hit(damage: int, reach: float, radius: float) -> void:
+	if camera == null:
+		return
+	var forward := -camera.global_transform.basis.z
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = -global_transform.basis.z
+	forward = forward.normalized()
+	var center := global_position + Vector3(0, 0.35, 0) + forward * (reach * 0.55)
+	var shape := SphereShape3D.new()
+	shape.radius = maxf(radius + 0.45, reach * 0.55)
+	var params := PhysicsShapeQueryParameters3D.new()
+	params.shape = shape
+	params.transform = Transform3D(Basis.IDENTITY, center)
+	params.exclude = [get_rid()]
+	params.collide_with_bodies = true
+	params.collide_with_areas = false
+	var hits := get_world_3d().direct_space_state.intersect_shape(params, 16)
+	for hit in hits:
+		var node := hit.get("collider") as Node
+		if node == null or node == self:
+			continue
+		if node.is_in_group("zombie") and node.has_method("take_damage"):
+			node.call("take_damage", damage)
+
+
+func do_throw() -> void:
+	if camera == null:
+		return
+	fire_timer = float(info.get("fire_interval", 0.85))
+	var dir := -camera.global_transform.basis.z
+	# A small upward arc makes lobbed weapons feel like GTA throws.
+	dir = (dir + Vector3.UP * 0.18).normalized()
+	var settings := {
+		"speed": float(info.get("throw_speed", 16.0)),
+		"damage": int(info.get("throw_damage", 75)),
+		"radius": float(info.get("explode_radius", 4.0)),
+		"fuse": float(info.get("fuse", 2.5)),
+		"gravity": float(info.get("throw_gravity", 9.8)),
+		"contact": bool(info.get("explode_on_contact", false)),
+		"color": _projectile_color(),
+	}
+	var speed := float(settings["speed"])
+	_spawn_projectile(camera.global_position + dir * 0.4, dir * speed, settings)
+	_play_animation(str(info.get("throw_anim", "Punch_Right")), true)
+	recoil = 0.10
+
+
+func _spawn_weapon_projectile(projectile: Dictionary) -> void:
+	if camera == null:
+		return
+	var dir := -camera.global_transform.basis.z
+	var speed := float(projectile.get("speed", 35.0))
+	var settings := {
+		"speed": speed,
+		"damage": int(projectile.get("damage", 75)),
+		"radius": float(projectile.get("radius", 5.0)),
+		"fuse": float(projectile.get("fuse", 6.0)),
+		"gravity": float(projectile.get("gravity", 0.0)),
+		"contact": bool(projectile.get("contact", true)),
+		"color": Color(1.0, 0.55, 0.15),
+	}
+	_spawn_projectile(camera.global_position + dir * 0.6, dir * speed, settings)
+
+
+func _spawn_projectile(pos: Vector3, vel: Vector3, settings: Dictionary) -> void:
+	var projectile = ProjectileScene.new()
+	var scene := get_tree().current_scene
+	if scene == null:
+		scene = get_parent()
+	if scene == null:
+		return
+	scene.add_child(projectile)
+	projectile.launch(pos, vel, settings, self)
+
+
+func _projectile_color() -> Color:
+	match current_weapon_id:
+		"molotov":
+			return Color(1.0, 0.45, 0.1)
+		"teargas":
+			return Color(0.6, 1.0, 0.6)
+		"flare":
+			return Color(1.0, 0.2, 0.1)
+		"grenade":
+			return Color(0.35, 0.45, 0.3)
+		_:
+			return Color(0.8, 0.8, 0.8)
+
+
+func reload() -> void:
+	if is_reloading or weapon_category != "Firearms":
+		return
+	if clip_max <= 0 or clip_ammo >= clip_max:
+		return
+	is_reloading = true
+	reload_timer = reload_time
+	print("Reloading ", current_weapon_id)
+
+
+func get_status_text() -> String:
+	if is_reloading:
+		return "RELOADING"
+	if weapon_category == "Firearms":
+		if clip_max > 0:
+			return str(clip_ammo) + " / " + str(clip_max)
+		return "∞"
+	if weapon_category == "Melee":
+		return "MELEE"
+	if weapon_category == "Thrown":
+		return "THROW"
+	return "READY"
+
+
+func _show_muzzle_flash() -> void:
 	flash_timer = 0.045
 	if not flash_nodes.is_empty():
 		for flash in flash_nodes:
@@ -775,13 +1100,19 @@ func do_shoot() -> void:
 		muzzle_flash.rotation = Vector3(randf_range(-0.4, 0.4), randf_range(0.0, TAU), randf_range(-0.4, 0.4))
 	if muzzle_light != null:
 		muzzle_light.visible = true
-	recoil = 0.06 if is_ads else 0.14
 
 
 func _physics_process(delta: float) -> void:
 	fire_timer = maxf(0.0, fire_timer - delta)
-	if is_firing:
-		do_shoot()
+	_combo_timer = maxf(0.0, _combo_timer - delta)
+	if is_reloading:
+		reload_timer = maxf(0.0, reload_timer - delta)
+		if reload_timer <= 0.0:
+			is_reloading = false
+			clip_ammo = clip_max
+			print("Reloaded ", current_weapon_id)
+	if is_firing and is_auto:
+		_perform_attack()
 
 	if flash_timer > 0.0:
 		flash_timer -= delta
@@ -830,17 +1161,18 @@ func _physics_process(delta: float) -> void:
 		else:
 			direction = Vector3.ZERO
 
-	var speed: float = WALK_SPEED
+	var move_mult := clampf(float(info.get("move_speed", 1.0)), 0.5, 1.2)
+	var speed: float = WALK_SPEED * move_mult
 	var sprinting_now := false
 	if is_crouching:
 		speed = CROUCH_SPEED
 	elif is_ads:
-		speed = ADS_SPEED
+		speed = ADS_SPEED * move_mult
 	elif is_sprinting and direction.length_squared() > 0.01:
-		speed = SPRINT_SPEED
+		speed = SPRINT_SPEED * move_mult
 		sprinting_now = true
 	elif is_sprinting and input_vector.length_squared() < 0.01:
-		speed = SPRINT_SPEED
+		speed = SPRINT_SPEED * move_mult
 		sprinting_now = true
 
 	if sprinting_now:
@@ -855,11 +1187,13 @@ func _physics_process(delta: float) -> void:
 	velocity.z = move_toward(velocity.z, target.z, ACCELERATION * delta)
 	velocity.y -= GRAVITY * delta
 
-	if direction.length_squared() > 0.01:
+	_moving = direction.length_squared() > 0.01
+	if _moving:
 		var target_rotation := atan2(-direction.x, -direction.z)
 		rotation.y = lerp_angle(rotation.y, target_rotation, 12.0 * delta)
 
 	move_and_slide()
+	_update_animations(delta)
 
 
 func _input(event: InputEvent) -> void:
@@ -884,6 +1218,8 @@ func _input(event: InputEvent) -> void:
 				end_fire()
 		elif event.keycode == KEY_Q:
 			set_ads(event.pressed)
+		elif event.keycode == KEY_R and event.pressed:
+			reload()
 		elif event.keycode == KEY_G and event.pressed:
 			var hud := get_node_or_null("../HUD/UI")
 			if hud != null and hud.has_method("toggle_weapon_menu"):

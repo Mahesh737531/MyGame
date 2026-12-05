@@ -1,228 +1,39 @@
 extends RefCounted
 
-## Authoritative GTA:SA weapon data (weapon.dat / default.ide), supplied in the
-## reference "info" folder. Firearm hold style comes from each weapon's AnimGroup:
-##   colt45 / silenced / python / sawnoff -> one-handed
-##   shotgun / buddy / uzi / rifle / sniper / rocket / flame -> two-handed
-## "fwd" is the raw barrel length in model units (before the world scale).
+## Authoritative weapon data access. The heavy table lives in
+## weapon_data.gd (generated from GTA:SA weapon.dat/melee.dat).
 
-const INFO: Dictionary = {
-	"ak47": {
-		"name": "AK-47",
-		"group": "rifle",
-		"hold": "two",
-		"clip": 30,
-		"damage": 30,
-		"range": 70.0,
-		"accuracy": 0.5,
-		"flags": "7011",
-		"offset": Vector3(0.78, -0.06, 0.13),
-		"fwd": 1.09187, "height": 0.31529, "width": 0.13047,
-	},
-	"chromegun": {
-		"name": "Shotgun",
-		"group": "shotgun",
-		"hold": "two",
-		"clip": 1,
-		"damage": 10,
-		"range": 40.0,
-		"accuracy": 1.2,
-		"flags": "2011",
-		"offset": Vector3(0.82, -0.02, 0.25),
-		"fwd": 1.04388, "height": 0.31746, "width": 0.15392,
-	},
-	"colt45": {
-		"name": "Colt 45",
-		"group": "colt45",
-		"hold": "one",
-		"clip": 17,
-		"damage": 25,
-		"range": 35.0,
-		"accuracy": 1.0,
-		"flags": "3033",
-		"offset": Vector3(0.25, 0.05, 0.09),
-		"fwd": 0.24810, "height": 0.18260, "width": 0.05259,
-	},
-	"cuntgun": {
-		"name": "Country Rifle",
-		"group": "sniper",
-		"hold": "two",
-		"clip": 1,
-		"damage": 75,
-		"range": 100.0,
-		"accuracy": 1.0,
-		"flags": "A008",
-		"offset": Vector3(0.7, -0.05, 0.2),
-		"fwd": 1.02635, "height": 0.30795, "width": 0.14812,
-	},
-	"desert_eagle": {
-		"name": "Desert Eagle",
-		"group": "python",
-		"hold": "one",
-		"clip": 7,
-		"damage": 140,
-		"range": 35.0,
-		"accuracy": 1.0,
-		"flags": "7011",
-		"offset": Vector3(0.41, 0.03, 0.12),
-		"fwd": 0.35268, "height": 0.19089, "width": 0.06781,
-	},
-	"flame": {
-		"name": "Flame Thrower",
-		"group": "flame",
-		"hold": "two",
-		"clip": 500,
-		"damage": 25,
-		"range": 5.1,
-		"accuracy": 1.0,
-		"flags": "30238",
-		"offset": Vector3(0.98, 0.0, 0.4),
-		"fwd": 1.06821, "height": 0.72988, "width": 0.29826,
-	},
-	"heatseek": {
-		"name": "Heat-Seeking RPG",
-		"group": "rocket",
-		"hold": "two",
-		"clip": 1,
-		"damage": 75,
-		"range": 55.0,
-		"accuracy": 1.0,
-		"flags": "48214",
-		"offset": Vector3(0.42, 0.0, 0.05),
-		"fwd": 1.08123, "height": 0.29557, "width": 0.15243,
-	},
-	"m4": {
-		"name": "M4",
-		"group": "rifle",
-		"hold": "two",
-		"clip": 50,
-		"damage": 30,
-		"range": 90.0,
-		"accuracy": 0.65,
-		"flags": "7011",
-		"offset": Vector3(0.74, -0.04, 0.13),
-		"fwd": 0.99401, "height": 0.27697, "width": 0.11659,
-	},
-	"micro_uzi": {
-		"name": "Micro Uzi",
-		"group": "colt45",
-		"hold": "one",
-		"clip": 50,
-		"damage": 20,
-		"range": 35.0,
-		"accuracy": 1.05,
-		"flags": "3033",
-		"offset": Vector3(0.25, 0.0, 0.11),
-		"fwd": 0.31307, "height": 0.39562, "width": 0.06336,
-	},
-	"minigun": {
-		"name": "Minigun",
-		"group": "flame",
-		"hold": "two",
-		"clip": 500,
-		"damage": 140,
-		"range": 75.0,
-		"accuracy": 1.0,
-		"flags": "238",
-		"offset": Vector3(1.15, 0.0, 0.4),
-		"fwd": 1.19046, "height": 0.71012, "width": 0.40848,
-	},
-	"mp5lng": {
-		"name": "MP5",
-		"group": "uzi",
-		"hold": "two",
-		"clip": 30,
-		"damage": 25,
-		"range": 45.0,
-		"accuracy": 1.0,
-		"flags": "7011",
-		"offset": Vector3(0.51, -0.01, 0.2),
-		"fwd": 0.53876, "height": 0.33547, "width": 0.09437,
-	},
-	"rocketla": {
-		"name": "Rocket Launcher",
-		"group": "rocket",
-		"hold": "two",
-		"clip": 1,
-		"damage": 75,
-		"range": 55.0,
-		"accuracy": 1.0,
-		"flags": "48214",
-		"offset": Vector3(0.42, 0.0, 0.05),
-		"fwd": 1.42830, "height": 0.26341, "width": 0.15081,
-	},
-	"sawnoff": {
-		"name": "Sawed-off Shotgun",
-		"group": "sawnoff",
-		"hold": "one",
-		"clip": 2,
-		"damage": 10,
-		"range": 35.0,
-		"accuracy": 0.8,
-		"flags": "3033",
-		"offset": Vector3(0.56, 0.0, 0.15),
-		"fwd": 0.57172, "height": 0.21002, "width": 0.07823,
-	},
-	"shotgspa": {
-		"name": "SPAS-12",
-		"group": "buddy",
-		"hold": "two",
-		"clip": 7,
-		"damage": 15,
-		"range": 40.0,
-		"accuracy": 1.8,
-		"flags": "7011",
-		"offset": Vector3(0.75, -0.06, 0.22),
-		"fwd": 0.72734, "height": 0.30753, "width": 0.10585,
-	},
-	"silenced": {
-		"name": "Silenced 9mm",
-		"group": "silenced",
-		"hold": "one",
-		"clip": 17,
-		"damage": 40,
-		"range": 35.0,
-		"accuracy": 1.25,
-		"flags": "7011",
-		"offset": Vector3(0.4, 0.05, 0.15),
-		"fwd": 0.36994, "height": 0.20669, "width": 0.06448,
-	},
-	"sniper": {
-		"name": "Sniper Rifle",
-		"group": "sniper",
-		"hold": "two",
-		"clip": 1,
-		"damage": 125,
-		"range": 100.0,
-		"accuracy": 1.0,
-		"flags": "A014",
-		"offset": Vector3(0.7, -0.05, 0.2),
-		"fwd": 1.08137, "height": 0.24538, "width": 0.14908,
-	},
-	"tec9": {
-		"name": "TEC-9",
-		"group": "colt45",
-		"hold": "one",
-		"clip": 50,
-		"damage": 20,
-		"range": 35.0,
-		"accuracy": 1.05,
-		"flags": "3033",
-		"offset": Vector3(0.45, -0.05, 0.11),
-		"fwd": 0.40869, "height": 0.36885, "width": 0.07503,
-	},
-}
+const WeaponData = preload("res://weapon_data.gd")
 
 
 static func get_info(weapon_id: String) -> Dictionary:
-	return INFO.get(weapon_id, {})
+	return WeaponData.WEAPONS.get(weapon_id, {})
 
 
 static func get_hold(weapon_id: String) -> String:
-	var info: Dictionary = INFO.get(weapon_id, {})
-	return str(info.get("hold", ""))
+	return str(get_info(weapon_id).get("hold", ""))
 
 
 static func get_display_name(weapon_id: String) -> String:
-	var info: Dictionary = INFO.get(weapon_id, {})
-	return str(info.get("name", weapon_id.replace("_", " ").capitalize()))
+	return str(get_info(weapon_id).get("name", weapon_id.replace("_", " ").capitalize()))
+
+
+static func is_firearm(weapon_id: String) -> bool:
+	return WeaponData.FIREARM_IDS.has(weapon_id)
+
+
+static func get_firearms() -> Array[String]:
+	return WeaponData.FIREARM_IDS
+
+
+static func get_all_ids() -> Array[String]:
+	return WeaponData.WEAPON_IDS
+
+
+static func get_category(weapon_id: String) -> String:
+	return str(get_info(weapon_id).get("category", ""))
+
+
+static func get_fire_type(weapon_id: String) -> String:
+	return str(get_info(weapon_id).get("fire_type", ""))
+
