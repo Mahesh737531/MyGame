@@ -808,7 +808,7 @@ func _physics_process(delta: float) -> void:
 	var input_vector := Vector2.ZERO
 	if joystick != null and joystick.has_method("get_vector"):
 		input_vector = joystick.call("get_vector")
-	if input_vector.length_squared() < 0.001:
+	if input_vector.length_squared() < 0.001 and InputMap.has_action("move_left"):
 		input_vector = Input.get_vector("move_left", "move_right", "move_up", "move_down")
 
 	var cam_basis := Basis.IDENTITY
