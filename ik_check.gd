@@ -4,7 +4,7 @@ extends Node
 ##  - every model loads and gets a sensible fitted AABB
 ##  - firearms keep weapon.dat hold style, muzzle and *fwd * 0.8* barrel length
 ##  - two-handed weapons use both hands; pistols/melee keep the left arm relaxed
-##  - every wrist target is reachable and the hand bone lands on it
+##  - the palm lands on the grip, the hand follows the barrel and fingers curl
 ##  - the muzzle flash/light sits exactly on the muzzle
 ##  - melee/thrown gear is gripped too, equipment does not drive the arms
 
@@ -117,6 +117,7 @@ func _check_weapon(player, wid: String) -> void:
 
 	# Arms: right always, left only for two-handed weapons.
 	var two_handed: bool = player.hold_style == "two"
+	var gun_forward: Vector3 = (skel_inv.basis * (gun.global_transform.basis * Vector3(0.0, 0.0, -1.0))).normalized()
 	for arm in player.ik_arms:
 		var side := String(arm["side"])
 		var active: bool = bool(player.ik_enabled) and (side == "R" or two_handed)
@@ -129,18 +130,37 @@ func _check_weapon(player, wid: String) -> void:
 			if ef_pose.origin.distance_to(relaxed.origin) > 0.001:
 				_failures.append(wid + ": arm " + side + " should be relaxed")
 			continue
-		var wrist_local: Vector3 = player.ik_right_wrist_local if side == "R" else player.ik_left_wrist_local
-		var target_world: Vector3 = gun.global_transform * wrist_local
-		var target_skel: Vector3 = skel_inv * target_world
+		var grip_local: Vector3 = player.ik_right_grip_local if side == "R" else player.ik_left_grip_local
+		var grip_world: Vector3 = gun.global_transform * grip_local
+		var grip_lateral := Vector3(float(player.GRIP_HAND_GAP) if side == "R" else -float(player.GRIP_HAND_GAP), 0.0, 0.0)
+		var palm_target_world: Vector3 = grip_world + gun.global_transform.basis * grip_lateral
+		var palm_target_skel: Vector3 = skel_inv * palm_target_world
 		var override: Transform3D = skel.get_bone_global_pose_override(hand)
-		var err_override := override.origin.distance_to(target_skel)
-		var err_effective := ef_pose.origin.distance_to(target_skel)
 		if override.origin.length() < 0.0001:
 			_failures.append(wid + ": arm " + side + " has no hand override")
-		if err_override > 0.03:
-			_failures.append(wid + ": arm " + side + " override err " + str(err_override))
-		if err_effective > 0.03:
-			_failures.append(wid + ": arm " + side + " effective err " + str(err_effective))
+		# The weapon grip must end up at the palm centre, not at the wrist.
+		var palm_local: Vector3 = arm["palm_local"]
+		var palm_skel: Vector3 = override * palm_local
+		var palm_err := palm_skel.distance_to(palm_target_skel)
+		if palm_err > 0.025:
+			_failures.append(wid + ": arm " + side + " palm err " + str(palm_err))
+		# Fingers should run along the barrel and be curled around the grip.
+		var hand_forward: Vector3 = override.basis.y.normalized()
+		if hand_forward.dot(gun_forward) < 0.70:
+			_failures.append(wid + ": arm " + side + " hand not aligned to barrel " + str(hand_forward.dot(gun_forward)))
+		var curled := true
+		for chain in arm["fingers"]:
+			if bool(chain["thumb"]):
+				continue
+			var bones: Array = chain["bones"]
+			if bones.is_empty():
+				continue
+			var last := int(bones[bones.size() - 1])
+			var finger_dir: Vector3 = skel.get_bone_global_pose(last).basis.y.normalized()
+			if hand_forward.dot(finger_dir) > 0.85:
+				curled = false
+		if not curled:
+			_failures.append(wid + ": arm " + side + " fingers are not curled")
 
 	# Flash: model gunflash node when present, procedural sphere otherwise.
 	var muzzle_world: Vector3 = gun.global_transform * muzzle

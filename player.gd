@@ -35,6 +35,9 @@ const HERO_FALLBACK_PATH: String = "res://assets/models/blocky_01_hero.glb"
 # GTA weapons are authored at real-world metre scale; 0.8 keeps rifles ~0.87 m
 # and pistols ~0.20 m instead of stretching every model to the same length.
 const WEAPON_WORLD_SCALE: float = 0.8
+# Half the hand thickness: keeps the palm surface touching the weapon instead
+# of burying the whole hand into the grip.
+const GRIP_HAND_GAP: float = 0.018
 
 const HIP_GUN_POS: Vector3 = Vector3(0.04, 0.26, -0.25)
 const ADS_GUN_POS: Vector3 = Vector3(0.03, 0.30, -0.30)
@@ -95,8 +98,11 @@ var skeleton: Skeleton3D = null
 var ik_ready: bool = false
 var ik_enabled: bool = false
 var ik_arms: Array[Dictionary] = []
-var ik_right_wrist_local: Vector3 = Vector3(0.0, -0.05, 0.10)
-var ik_left_wrist_local: Vector3 = Vector3(0.0, -0.03, -0.18)
+# Weapon-local grip points. These are where the *palm* should sit, not where
+# the wrist joint goes: the wrist is offset behind the palm so the gun really
+# disappears into the hand instead of floating at the wrist.
+var ik_right_grip_local: Vector3 = Vector3(0.0, -0.05, 0.10)
+var ik_left_grip_local: Vector3 = Vector3(0.0, -0.03, -0.18)
 
 @onready var joystick: Control = get_node_or_null("../HUD/UI/VirtualJoystick")
 @onready var camera_rig: Node3D = get_node_or_null("../CameraRig")
@@ -172,8 +178,8 @@ func apply_weapon(weapon_id: String) -> bool:
 		weapon_holder = holder
 		fitted_box = fit.get("box", AABB())
 		muzzle_local_pos = fit["muzzle"]
-		ik_right_wrist_local = fit["wrist_right"]
-		ik_left_wrist_local = fit["wrist_left"]
+		ik_right_grip_local = fit["grip_right"]
+		ik_left_grip_local = fit["grip_left"]
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		if info.is_empty():
 			loaded_name = WeaponInfo.get_display_name(weapon_id)
@@ -182,8 +188,8 @@ func apply_weapon(weapon_id: String) -> bool:
 	else:
 		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
-		ik_right_wrist_local = Vector3(0.0, -0.05, 0.1)
-		ik_left_wrist_local = Vector3(0.0, -0.03, -0.2)
+		ik_right_grip_local = Vector3(0.0, -0.05, 0.1)
+		ik_left_grip_local = Vector3(0.0, -0.03, -0.2)
 		loaded_name = "Fallback Gun"
 		weapon_category = "Firearms"
 
@@ -242,8 +248,8 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 		holder.rotation = Vector3.ZERO
 		return {
 			"muzzle": Vector3(0, 0.02, -0.45),
-			"wrist_right": Vector3(0.0, -0.05, 0.10),
-			"wrist_left": Vector3(0.0, -0.03, -0.18),
+			"grip_right": Vector3(0.0, -0.05, 0.10),
+			"grip_left": Vector3(0.0, -0.03, -0.18),
 			"box": AABB(),
 		}
 
@@ -304,7 +310,7 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 	var wrist_left := Vector3(grip_x, grip_y + height * 0.03, rear - 0.55 * length)
 	if one_handed:
 		wrist_left = wrist_right
-	return {"muzzle": muzzle, "wrist_right": wrist_right, "wrist_left": wrist_left, "box": aabb}
+	return {"muzzle": muzzle, "grip_right": wrist_right, "grip_left": wrist_left, "box": aabb}
 
 
 func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bool = false) -> AABB:
@@ -674,6 +680,21 @@ func _make_ik_arm(side: String) -> Dictionary:
 	var upper_dir := (fore_rest.origin - upper_rest.origin).normalized()
 	var fore_dir := (hand_rest.origin - fore_rest.origin).normalized()
 	var pole := Vector3(0.7, -1.0, 0.1) if side == "R" else Vector3(-0.7, -1.0, 0.1)
+
+	# Palm centre: between the palm/metacarpal joint and the knuckle of all four
+	# fingers. The wrist joint sits behind this point, so the IK target has to be
+	# pulled back by the palm offset or the weapon appears to hover at the wrist.
+	var palm_sum := Vector3.ZERO
+	var palm_count := 0
+	for finger in ["Index", "Middle", "Ring", "Pinky"]:
+		for k in [1, 2]:
+			var palm_bone := _find_bone_index(skeleton, str(finger) + str(k) + suffix)
+			if palm_bone >= 0:
+				palm_sum += skeleton.get_bone_global_rest(palm_bone).origin
+				palm_count += 1
+	var palm_center := palm_sum / float(maxi(palm_count, 1))
+	var palm_local := hand_rest.basis.inverse() * (palm_center - hand_rest.origin)
+
 	return {
 		"side": side,
 		"shoulder": shoulder,
@@ -690,7 +711,79 @@ func _make_ik_arm(side: String) -> Dictionary:
 		"shoulder_len": shoulder_rest.origin.distance_to(upper_rest.origin),
 		"upper_len": upper_rest.origin.distance_to(fore_rest.origin),
 		"fore_len": fore_rest.origin.distance_to(hand_rest.origin),
+		"palm_local": palm_local,
+		"fingers": _make_finger_chains(side, hand_rest),
 		"pole": pole,
+	}
+
+
+## Build the finger curl chains once. The hero has no separate palm bone:
+## Wrist.* is the palm root and each finger starts almost at the wrist, so the
+## hand mesh must be posed explicitly to actually close around the weapon grip.
+func _make_finger_chains(side: String, hand_rest: Transform3D) -> Array:
+	var suffix := "." + side
+	var chains: Array = []
+	for finger in ["Index", "Middle", "Ring", "Pinky"]:
+		var bones: Array[int] = []
+		for k in range(1, 5):
+			var idx := _find_bone_index(skeleton, str(finger) + str(k) + suffix)
+			if idx < 0:
+				bones.clear()
+				break
+			bones.append(idx)
+		if bones.size() == 4:
+			chains.append(_make_finger_chain(bones, hand_rest, false))
+
+	var thumb_bones: Array[int] = []
+	for k in range(1, 4):
+		var idx := _find_bone_index(skeleton, "Thumb" + str(k) + suffix)
+		if idx < 0:
+			thumb_bones.clear()
+			break
+		thumb_bones.append(idx)
+	if thumb_bones.size() == 3:
+		chains.append(_make_finger_chain(thumb_bones, hand_rest, true))
+	return chains
+
+
+func _make_finger_chain(bones: Array[int], hand_rest: Transform3D, thumb: bool) -> Dictionary:
+	var inv_hand := hand_rest.basis.inverse()
+	var rest_origins: Array[Vector3] = []
+	var rel_bases: Array[Basis] = []
+	for idx in bones:
+		var rest := skeleton.get_bone_global_rest(idx)
+		rest_origins.append(rest.origin)
+		rel_bases.append(inv_hand * rest.basis)
+
+	var dirs: Array[Vector3] = []
+	var lengths: Array[float] = []
+	for i in range(rest_origins.size() - 1):
+		var delta := rest_origins[i + 1] - rest_origins[i]
+		lengths.append(delta.length())
+		dirs.append((inv_hand * delta).normalized())
+
+	# Angles are cumulative curls about the hand-local X axis. The first bone of
+	# each chain is the palm/metacarpal segment and stays straight; the joints
+	# after it close around the grip.
+	var angles: Array[float] = []
+	if thumb:
+		angles.append(0.0)
+		angles.append(0.5)
+		angles.append(1.05)
+	else:
+		angles.append(0.0)
+		angles.append(0.7)
+		angles.append(1.5)
+		angles.append(2.2)
+
+	return {
+		"bones": bones,
+		"root_local": inv_hand * (rest_origins[0] - hand_rest.origin),
+		"rel_bases": rel_bases,
+		"dirs": dirs,
+		"lengths": lengths,
+		"angles": angles,
+		"thumb": thumb,
 	}
 
 
@@ -700,8 +793,9 @@ func _clear_hand_ik() -> void:
 
 
 ## Two-bone IK (clavicle -> upper arm -> forearm -> hand) that reaches for the
-## wrist targets on the weapon. Without this the hero's arms stay down at the
-## sides and the gun floats in front of the chest by itself.
+## palm targets on the weapon. The hand is also rotated to the grip frame and
+## the finger chains are curled, so the weapon is visibly held instead of just
+## touching the wrist with an open hand.
 func _update_hand_ik() -> void:
 	if not ik_enabled or gun_node == null:
 		return
@@ -713,20 +807,40 @@ func _update_hand_ik() -> void:
 	# weapons never leaves the left arm stuck on a previous foregrip.
 	skeleton.clear_bones_global_pose_override()
 	gun_node.force_update_transform()
-	var right_world := gun_node.global_transform * ik_right_wrist_local
-	var left_world := gun_node.global_transform * ik_left_wrist_local
+
+	var skel_xform := skeleton.global_transform
+	var to_skel := skel_xform.basis.inverse()
+	var gun_basis := gun_node.global_transform.basis.orthonormalized()
+	var gun_forward := (gun_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	var gun_left := (gun_basis * Vector3(-1.0, 0.0, 0.0)).normalized()
+	# The hand's local +Y points at the fingers and local +Z is the palm normal
+	# on the right hand (and the opposite on the left). Mapping both hands onto
+	# (forward, gun-left) makes the palms face the grip from either side.
+	var hand_y := (to_skel * gun_forward).normalized()
+	var hand_z := (to_skel * gun_left).normalized()
+	var hand_x := hand_y.cross(hand_z).normalized()
+	var hand_basis := Basis(hand_x, hand_y, hand_z)
+
 	for arm in ik_arms:
 		var side := String(arm["side"])
 		if side == "L" and hold_style != "two":
 			continue
-		var target := right_world if side == "R" else left_world
+		var grip_local: Vector3 = ik_right_grip_local if side == "R" else ik_left_grip_local
+		var grip_world := gun_node.global_transform * grip_local
+		var grip_lateral := Vector3(GRIP_HAND_GAP if side == "R" else -GRIP_HAND_GAP, 0.0, 0.0)
+		var palm_target_world := grip_world + gun_basis * grip_lateral
+		var palm_local: Vector3 = arm["palm_local"]
+		var palm_world := skel_xform.basis * (hand_basis * palm_local)
+		# Put the *palm* on the grip; the wrist joint therefore sits behind it.
+		var wrist_world := palm_target_world - palm_world
 		var pole_local: Vector3 = arm["pole"]
 		var pole_world := global_transform.basis * pole_local
-		_solve_arm(arm, target, pole_world)
+		var wrist_skel := _solve_arm(arm, wrist_world, pole_world, hand_basis)
+		_pose_fingers(arm, hand_basis, wrist_skel)
 	skeleton.force_update_all_bone_transforms()
 
 
-func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3) -> void:
+func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3, hand_basis: Basis) -> Vector3:
 	var skel_xform := skeleton.global_transform
 	var skel_inv := skel_xform.affine_inverse()
 	var target := skel_inv * target_world
@@ -734,7 +848,6 @@ func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3) -> 
 	var shoulder_rest: Transform3D = arm["shoulder_rest"]
 	var upper_rest: Transform3D = arm["upper_rest"]
 	var fore_rest: Transform3D = arm["fore_rest"]
-	var hand_rest: Transform3D = arm["hand_rest"]
 	var shoulder_dir_rest: Vector3 = arm["shoulder_dir_rest"]
 	var upper_dir_rest: Vector3 = arm["upper_dir_rest"]
 	var fore_dir_rest: Vector3 = arm["fore_dir_rest"]
@@ -772,8 +885,32 @@ func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3) -> 
 	var fore_rotation := Quaternion(fore_dir_rest, fore_dir)
 	var fore_basis := Basis(fore_rotation) * fore_rest.basis
 	skeleton.set_bone_global_pose_override(int(arm["fore"]), Transform3D(fore_basis, elbow), 1.0, true)
-	var hand_basis := Basis(fore_rotation) * hand_rest.basis
 	skeleton.set_bone_global_pose_override(int(arm["hand"]), Transform3D(hand_basis, wrist), 1.0, true)
+	return wrist
+
+
+## Curl every finger around the grip. Each chain keeps its rest segment lengths
+## and local bone orientation; only the cumulative bend about the hand-local X
+## axis is applied, so the fingers wrap instead of staying straight/open.
+func _pose_fingers(arm: Dictionary, hand_basis: Basis, wrist: Vector3) -> void:
+	var bend_sign := 1.0 if String(arm["side"]) == "R" else -1.0
+	var chains: Array = arm["fingers"]
+	for chain in chains:
+		var bones: Array = chain["bones"]
+		var root_local: Vector3 = chain["root_local"]
+		var rel_bases: Array = chain["rel_bases"]
+		var dirs: Array = chain["dirs"]
+		var lengths: Array = chain["lengths"]
+		var angles: Array = chain["angles"]
+		var pos := wrist + hand_basis * root_local
+		for i in range(bones.size()):
+			var angle: float = float(angles[i]) * bend_sign
+			var bend := Basis(Vector3.RIGHT, angle)
+			var bone_basis: Basis = hand_basis * bend * (rel_bases[i] as Basis)
+			skeleton.set_bone_global_pose_override(int(bones[i]), Transform3D(bone_basis, pos), 1.0, true)
+			if i < dirs.size():
+				var dir: Vector3 = hand_basis * bend * (dirs[i] as Vector3)
+				pos += dir * float(lengths[i])
 
 
 func _add_fallback_gun(gun: Node3D) -> void:
