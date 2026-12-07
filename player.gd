@@ -692,8 +692,14 @@ func _make_ik_arm(side: String) -> Dictionary:
 			if palm_bone >= 0:
 				palm_sum += skeleton.get_bone_global_rest(palm_bone).origin
 				palm_count += 1
-	var palm_center := palm_sum / float(maxi(palm_count, 1))
-	var palm_local := hand_rest.basis.inverse() * (palm_center - hand_rest.origin)
+	var palm_local: Vector3
+	if palm_count > 0:
+		var palm_center := palm_sum / float(palm_count)
+		palm_local = hand_rest.basis.inverse() * (palm_center - hand_rest.origin)
+	else:
+		# Fallback rig without finger bones: approximate the palm offset.
+		var fore_dist := fore_rest.origin.distance_to(hand_rest.origin)
+		palm_local = Vector3(0.0, fore_dist * 0.5, 0.0)
 
 	return {
 		"side": side,
