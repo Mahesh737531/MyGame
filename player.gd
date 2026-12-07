@@ -35,12 +35,34 @@ const HERO_FALLBACK_PATH: String = "res://assets/models/blocky_01_hero.glb"
 # GTA weapons are authored at real-world metre scale; 0.8 keeps rifles ~0.87 m
 # and pistols ~0.20 m instead of stretching every model to the same length.
 const WEAPON_WORLD_SCALE: float = 0.8
-# Half the hand thickness: keeps the palm surface touching the weapon instead
-# of burying the whole hand into the grip.
-const GRIP_HAND_GAP: float = 0.018
+# Half the hand thickness: the palm centre sits this far outside the weapon
+# surface, so the grip is *inside* the fingers instead of inside the palm.
+const GRIP_HAND_GAP: float = 0.014
 
-const HIP_GUN_POS: Vector3 = Vector3(0.04, 0.26, -0.25)
-const ADS_GUN_POS: Vector3 = Vector3(0.03, 0.30, -0.30)
+# The gun node is the right palm anchor, not the middle of the weapon. These
+# positions therefore move the hand, and the barrel follows forward from it.
+const HIP_GUN_POS: Vector3 = Vector3(0.06, 0.24, -0.24)
+const ADS_GUN_POS: Vector3 = Vector3(0.03, 0.45, -0.28)
+const SPRINT_GUN_POS: Vector3 = Vector3(0.06, 0.18, -0.20)
+
+# Fraction of the weapon length measured forward from the stock/rear end.
+# The right hand goes on the pistol grip, the left hand on the handguard.
+# Values were measured from the actual GTA meshes (see _grip_anchor).
+const RIGHT_GRIP_FRAC := {
+	"ak47": 0.29, "chromegun": 0.27, "colt45": 0.27, "cuntgun": 0.28,
+	"desert_eagle": 0.24, "flame": 0.20, "heatseek": 0.30, "m4": 0.26,
+	"micro_uzi": 0.27, "minigun": 0.38, "mp5lng": 0.26, "rocketla": 0.13,
+	"sawnoff": 0.08, "shotgspa": 0.16, "silenced": 0.21, "sniper": 0.28,
+	"tec9": 0.21,
+}
+const LEFT_GRIP_FRAC := {
+	# Two-handed weapons only: the support hand sits on the handguard/receiver
+	# within reach of the hero's short arms. Fractions are measured from the
+	# rear of the weapon (same convention as RIGHT_GRIP_FRAC).
+	"ak47": 0.40, "chromegun": 0.42, "cuntgun": 0.40, "flame": 0.40,
+	"heatseek": 0.42, "m4": 0.40, "minigun": 0.52, "mp5lng": 0.42,
+	"rocketla": 0.22, "shotgspa": 0.31, "sniper": 0.35,
+}
 
 const ProjectileScene = preload("res://projectile.gd")
 
@@ -74,6 +96,17 @@ var anim_player: AnimationPlayer = null
 var _anim_name: String = ""
 var _action_time: float = 0.0
 var _moving: bool = false
+
+# Procedural weapon animation state (breathing, walk bob, recoil, reload, swing).
+var _anim_clock: float = 0.0
+var _aim_blend: float = 0.0
+var _sprint_blend: float = 0.0
+var _mag_local: Vector3 = Vector3.ZERO
+var _melee_time: float = 0.0
+var _melee_duration: float = 0.42
+var _melee_side: float = 1.0
+var _throw_time: float = 0.0
+var _throw_duration: float = 0.35
 
 var is_crouching: bool = false
 var is_sprinting: bool = false
@@ -167,6 +200,9 @@ func apply_weapon(weapon_id: String) -> bool:
 		# Melee/thrown/equipment are all held in the right hand only.
 		one_handed = true
 	var loaded_name := weapon_id
+	var grips_two_hands := is_firearm and hold_from_data == "two"
+	var use_ik := weapon_res != null and (
+		is_firearm or weapon_category == "Melee" or weapon_category == "Thrown")
 	if weapon_res != null:
 		var weapon_inst = weapon_res.instantiate()
 		weapon_inst.name = "WeaponModel"
@@ -174,12 +210,14 @@ func apply_weapon(weapon_id: String) -> bool:
 		holder.name = "WeaponHolder"
 		gun_node.add_child(holder)
 		holder.add_child(weapon_inst)
-		var fit := _auto_fit_weapon(holder, weapon_inst, is_firearm, one_handed)
+		var fit := _auto_fit_weapon(holder, weapon_inst, is_firearm, one_handed,
+			use_ik, weapon_id, weapon_category)
 		weapon_holder = holder
 		fitted_box = fit.get("box", AABB())
 		muzzle_local_pos = fit["muzzle"]
 		ik_right_grip_local = fit["grip_right"]
 		ik_left_grip_local = fit["grip_left"]
+		_mag_local = fit.get("mag_local", Vector3(0.0, -0.08, -0.12))
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		if info.is_empty():
 			loaded_name = WeaponInfo.get_display_name(weapon_id)
@@ -188,15 +226,14 @@ func apply_weapon(weapon_id: String) -> bool:
 	else:
 		_add_fallback_gun(gun_node)
 		muzzle_local_pos = Vector3(0, 0.02, -0.72)
-		ik_right_grip_local = Vector3(0.0, -0.05, 0.1)
-		ik_left_grip_local = Vector3(0.0, -0.03, -0.2)
+		ik_right_grip_local = Vector3.ZERO
+		ik_left_grip_local = Vector3(0.0, -0.03, -0.3)
+		_mag_local = Vector3(0.0, -0.12, -0.2)
 		loaded_name = "Fallback Gun"
 		weapon_category = "Firearms"
 
 	# Firearms, melee and thrown models are all driven onto the hero's hands;
 	# equipment icons just float at the chest anchor.
-	var grips_two_hands := is_firearm and hold_from_data == "two"
-	var use_ik := weapon_res != null and (is_firearm or weapon_category == "Melee" or weapon_category == "Thrown")
 	ik_enabled = use_ik
 	if use_ik:
 		hold_style = "two" if grips_two_hands else "one"
@@ -224,6 +261,8 @@ func _setup_combat_state() -> void:
 	_combo_timer = 0.0
 	_anim_name = ""
 	_action_time = 0.0
+	_melee_time = 0.0
+	_throw_time = 0.0
 
 
 func _reload_time_for() -> float:
@@ -238,7 +277,8 @@ func _reload_time_for() -> float:
 			return 1.6
 
 
-func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_handed: bool) -> Dictionary:
+func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool,
+		one_handed: bool, use_grip: bool, weapon_id: String, category: String) -> Dictionary:
 	# Compute world AABB, then re-parent transform so the model is centered on the
 	# holder and oriented with the barrel along -Z (Godot forward).
 	var aabb := _calc_node_aabb_relative(weapon_inst, gun_node)
@@ -248,8 +288,9 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 		holder.rotation = Vector3.ZERO
 		return {
 			"muzzle": Vector3(0, 0.02, -0.45),
-			"grip_right": Vector3(0.0, -0.05, 0.10),
-			"grip_left": Vector3(0.0, -0.03, -0.18),
+			"grip_right": Vector3.ZERO,
+			"grip_left": Vector3(0.0, 0.0, -0.3),
+			"mag_local": Vector3(0.0, -0.1, -0.15),
 			"box": AABB(),
 		}
 
@@ -285,32 +326,116 @@ func _auto_fit_weapon(holder: Node3D, weapon_inst: Node, fixed_fit: bool, one_ha
 		else:
 			holder.rotation = Vector3(0, 0.0 if front_sign < 0.0 else PI, 0)
 
-	# Recompute AABB after scale+rotation and center on holder.
-	holder.force_update_transform()
-	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
-	var center := aabb.position + aabb.size * 0.5
-	holder.position -= center
-
+	# Recompute the fitted AABB after scale + rotation.
 	holder.force_update_transform()
 	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
 
 	# Use the real barrel tip instead of the AABB middle: on the AK the magazine
 	# hangs below the bore, so a 55%-height guess put the flash under the gun.
 	var muzzle := _find_muzzle_point(weapon_inst, gun_node, aabb)
-	var length := aabb.size.z
-	var height := aabb.size.y
-	var grip_x := aabb.get_center().x
-	var rear := aabb.end.z
-	# GTA hands sit just under the bore; keep the grip close to the weapon axis.
-	var grip_y := clampf(-0.2 * height, -0.06, 0.02)
-	# Right hand at 0.35 of the body from the rear (0.28 for pistols/sawn-off),
-	# left hand at 0.55 of the body from the rear.
-	var right_frac := 0.28 if one_handed else 0.35
-	var wrist_right := Vector3(grip_x, grip_y, rear - right_frac * length)
-	var wrist_left := Vector3(grip_x, grip_y + height * 0.03, rear - 0.55 * length)
-	if one_handed:
-		wrist_left = wrist_right
-	return {"muzzle": muzzle, "grip_right": wrist_right, "grip_left": wrist_left, "box": aabb}
+
+	if use_grip:
+		# Place the *pistol grip* at the gun-node origin instead of centring the
+		# whole body there. The right hand then owns the weapon: the barrel and
+		# stock extend forward/back from the palm, not through it.
+		var points := _collect_weapon_points(weapon_inst, gun_node)
+		var right_frac := _right_grip_fraction(weapon_id, one_handed, category)
+		var left_frac := float(LEFT_GRIP_FRAC.get(weapon_id, 0.55))
+		var right_anchor := _grip_anchor(points, aabb, right_frac, 1)
+		var left_anchor := _grip_anchor(points, aabb, left_frac, -1)
+		# The magazine well sits just forward of the pistol grip (rifles) or
+		# right under the grip (pistols), not at the front of the weapon.
+		var mag_frac := right_frac + 0.04
+		if not one_handed:
+			mag_frac = minf(left_frac, right_frac + 0.10)
+		var mag_anchor := _grip_anchor(points, aabb, mag_frac, -1)
+		mag_anchor.y = aabb.position.y + aabb.size.y * 0.10
+		holder.position -= right_anchor
+		holder.force_update_transform()
+		var shifted := AABB(aabb.position - right_anchor, aabb.size)
+		return {
+			"muzzle": muzzle - right_anchor,
+			"grip_right": Vector3.ZERO,
+			"grip_left": left_anchor - right_anchor,
+			"mag_local": mag_anchor - right_anchor,
+			"box": shifted,
+		}
+
+	# Equipment icons stay centred at the chest anchor.
+	var center := aabb.position + aabb.size * 0.5
+	holder.position -= center
+	holder.force_update_transform()
+	aabb = _calc_node_aabb_relative(weapon_inst, gun_node)
+	return {
+		"muzzle": muzzle - center,
+		"grip_right": Vector3.ZERO,
+		"grip_left": Vector3.ZERO,
+		"mag_local": Vector3.ZERO,
+		"box": aabb,
+	}
+
+
+## Fraction of the weapon length (measured from the rear) where the right palm
+## should sit. Values come from the actual GTA mesh profiles; the fallbacks keep
+## new/unknown models sensible.
+func _right_grip_fraction(weapon_id: String, one_handed: bool, category: String) -> float:
+	if RIGHT_GRIP_FRAC.has(weapon_id):
+		return float(RIGHT_GRIP_FRAC[weapon_id])
+	if category == "Melee":
+		return 0.14
+	if category == "Thrown":
+		return 0.20
+	return 0.27 if one_handed else 0.30
+
+
+## Collect the weapon vertices in gun-node space (the muzzle-flash geometry is
+## skipped) so grips can be measured from the real model instead of guessed.
+func _collect_weapon_points(node: Node, relative_to: Node3D) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	var inv := relative_to.global_transform.affine_inverse()
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if _is_flash_node(cur):
+			continue
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null:
+				var xform := inv * mi.global_transform
+				for v in mi.mesh.get_faces():
+					points.append(xform * v)
+		for child in cur.get_children():
+			stack.append(child)
+	return points
+
+
+## Find a palm anchor on the side of the weapon at a fraction of its length.
+## side = +1 is the right side, -1 the left side. The anchor sits just outside
+## the mesh surface so the closed fingers wrap around the weapon.
+func _grip_anchor(points: PackedVector3Array, box: AABB, frac: float, side: int) -> Vector3:
+	var z := box.end.z - frac * box.size.z
+	var half_window := maxf(0.012, box.size.z * 0.03)
+	var x_min := 1e9
+	var x_max := -1e9
+	var y_min := 1e9
+	var count := 0
+	for p in points:
+		if absf(p.z - z) <= half_window:
+			x_min = minf(x_min, p.x)
+			x_max = maxf(x_max, p.x)
+			y_min = minf(y_min, p.y)
+			count += 1
+	var center_y := box.position.y + box.size.y * 0.5
+	if count == 0:
+		return Vector3(float(side) * (box.size.x * 0.5 + GRIP_HAND_GAP), center_y, z)
+	var y := y_min + 0.035
+	if side < 0:
+		# Support hand rests on the side of the handguard, around bore height.
+		y = center_y
+	y = clampf(y, y_min + 0.005, center_y + 0.01)
+	if side > 0:
+		return Vector3(x_max + GRIP_HAND_GAP, y, z)
+	return Vector3(x_min - GRIP_HAND_GAP, y, z)
 
 
 func _calc_node_aabb_relative(node: Node, relative_to: Node3D, include_flash: bool = false) -> AABB:
@@ -605,9 +730,8 @@ func _update_animations(delta: float) -> void:
 		if _action_time > 0.0:
 			return
 		_anim_name = ""
-	if is_firing and _is_firearm(current_weapon_id) and not is_reloading:
-		_play_animation("Gun_Shoot")
-		return
+	# Firearms are posed entirely by the procedural hand IK; playing Gun_Shoot
+	# here made the right arm snap up on every shot and fight the grip.
 	if _moving:
 		if is_sprinting:
 			_play_animation("Run")
@@ -615,6 +739,89 @@ func _update_animations(delta: float) -> void:
 			_play_animation("Walk")
 	else:
 		_play_animation("Idle")
+
+
+## 0 -> 1 -> 0 while a magazine swap is running. The left hand leaves the
+## handguard, travels to the magazine, then returns.
+func _reload_hand_weight() -> float:
+	if not is_reloading or weapon_category != "Firearms" or reload_time <= 0.0:
+		return 0.0
+	var p := clampf(1.0 - reload_timer / reload_time, 0.0, 1.0)
+	if p < 0.18:
+		return smoothstep(0.0, 0.18, p)
+	if p > 0.82:
+		return 1.0 - smoothstep(0.82, 1.0, p)
+	return 1.0
+
+
+## Procedural weapon layer: idle breathing, walk/run bob, sprint carry, ADS
+## raise, recoil, reload tilt and melee/throw arcs. The weapon node is the right
+## palm anchor, so every motion here also moves the gripping hand.
+func _update_weapon_pose(delta: float) -> void:
+	if gun_node == null:
+		return
+
+	var aim_want := 1.0 if (is_ads and not is_sprinting) else 0.0
+	_aim_blend = move_toward(_aim_blend, aim_want, 6.0 * delta)
+	var sprint_want := 1.0 if (is_sprinting and _moving and not is_ads and not is_reloading) else 0.0
+	_sprint_blend = move_toward(_sprint_blend, sprint_want, 5.0 * delta)
+	var reload_w := _reload_hand_weight()
+
+	var base := HIP_GUN_POS.lerp(ADS_GUN_POS, _aim_blend)
+	base = base.lerp(SPRINT_GUN_POS, _sprint_blend)
+
+	# Breathing at rest, footstep bob while moving. ADS damps both so the sights
+	# stay readable; sprinting exaggerates the bounce a little.
+	var bob_scale := (1.0 - 0.8 * _aim_blend) * (1.0 - 0.6 * _sprint_blend)
+	var bob_speed := 8.5 if is_sprinting else (5.5 if _moving else 1.8)
+	var bob_amp := 0.010 if is_sprinting else (0.006 if _moving else 0.0035)
+	var walk_bob := sin(_anim_clock * bob_speed) * bob_amp * bob_scale
+	var walk_sway := cos(_anim_clock * bob_speed * 0.5) * bob_amp * 0.6 * bob_scale
+	var breath := sin(_anim_clock * 1.9) * 0.003 * (1.0 - _sprint_blend)
+	base += Vector3(walk_sway, walk_bob + breath, 0.0)
+
+	# Recoil pushes the gun back toward the shoulder.
+	base += Vector3(0.0, recoil * 0.05, recoil * 0.28)
+	# Reload: drop and roll the weapon so the magazine well faces the left hand.
+	base += Vector3(0.02, -0.05, 0.03) * reload_w
+
+	var yaw := 0.55 * _sprint_blend
+	var roll := -0.55 * _sprint_blend + 0.35 * reload_w
+	var pitch := 0.0
+
+	# Melee swing: short wind-up, fast diagonal arc, small follow-through. The
+	# right hand is locked to the weapon node, so the hand swings with it.
+	if _melee_time > 0.0:
+		var p := clampf(1.0 - _melee_time / _melee_duration, 0.0, 1.0)
+		var windup := clampf(p / 0.28, 0.0, 1.0)
+		var strike := clampf((p - 0.28) / 0.42, 0.0, 1.0)
+		var follow := clampf((p - 0.70) / 0.30, 0.0, 1.0)
+		var arc := sin(strike * PI)
+		base += Vector3(-0.06 * _melee_side * windup, 0.05 * windup, 0.04 * windup)
+		base += Vector3(0.10 * _melee_side * arc, -0.06 * arc, -0.20 * arc)
+		base += Vector3(0.0, -0.03 * follow, -0.04 * follow)
+		yaw += 0.9 * _melee_side * windup - 1.5 * _melee_side * arc
+		roll += -0.5 * _melee_side * windup + 1.1 * _melee_side * arc
+		pitch += 0.5 * arc
+
+	# Throw: lift the hand, then snap it forward/down as the object leaves.
+	if _throw_time > 0.0:
+		var tp := clampf(1.0 - _throw_time / _throw_duration, 0.0, 1.0)
+		var arc2 := sin(tp * PI)
+		base += Vector3(0.03, 0.12 * arc2, 0.02 * arc2)
+		pitch += -0.9 * arc2
+		roll += 0.25 * arc2
+
+	# Follow the camera pitch, fully so in ADS and damped at the hip.
+	var cam_pitch := 0.0
+	if camera_rig != null:
+		var raw_pitch = camera_rig.get("pitch")
+		if raw_pitch is float:
+			cam_pitch = float(raw_pitch)
+	pitch += cam_pitch * (0.35 + 0.65 * _aim_blend) + recoil * 1.4
+
+	gun_node.position = base
+	gun_node.rotation = Vector3(pitch, yaw, roll)
 
 
 func _find_bone_index(skel: Skeleton3D, wanted: String) -> int:
@@ -738,7 +945,7 @@ func _make_finger_chains(side: String, hand_rest: Transform3D) -> Array:
 				break
 			bones.append(idx)
 		if bones.size() == 4:
-			chains.append(_make_finger_chain(bones, hand_rest, false))
+			chains.append(_make_finger_chain(bones, hand_rest, false, finger))
 
 	var thumb_bones: Array[int] = []
 	for k in range(1, 4):
@@ -748,11 +955,12 @@ func _make_finger_chains(side: String, hand_rest: Transform3D) -> Array:
 			break
 		thumb_bones.append(idx)
 	if thumb_bones.size() == 3:
-		chains.append(_make_finger_chain(thumb_bones, hand_rest, true))
+		chains.append(_make_finger_chain(thumb_bones, hand_rest, true, "Thumb"))
 	return chains
 
 
-func _make_finger_chain(bones: Array[int], hand_rest: Transform3D, thumb: bool) -> Dictionary:
+func _make_finger_chain(bones: Array[int], hand_rest: Transform3D, thumb: bool,
+		finger_name: String = "") -> Dictionary:
 	var inv_hand := hand_rest.basis.inverse()
 	var rest_origins: Array[Vector3] = []
 	var rel_bases: Array[Basis] = []
@@ -784,6 +992,7 @@ func _make_finger_chain(bones: Array[int], hand_rest: Transform3D, thumb: bool) 
 
 	return {
 		"bones": bones,
+		"name": finger_name,
 		"root_local": inv_hand * (rest_origins[0] - hand_rest.origin),
 		"rel_bases": rel_bases,
 		"dirs": dirs,
@@ -803,7 +1012,11 @@ func _clear_hand_ik() -> void:
 ## the finger chains are curled, so the weapon is visibly held instead of just
 ## touching the wrist with an open hand.
 func _update_hand_ik() -> void:
-	if not ik_enabled or gun_node == null:
+	if gun_node == null or skeleton == null:
+		return
+	if not ik_enabled:
+		# Never leave the previous weapon's arm overrides stuck on the rig.
+		skeleton.clear_bones_global_pose_override()
 		return
 	if not ik_ready:
 		_setup_hand_ik()
@@ -826,23 +1039,34 @@ func _update_hand_ik() -> void:
 	var hand_z := (to_skel * gun_left).normalized()
 	var hand_x := hand_y.cross(hand_z).normalized()
 	var hand_basis := Basis(hand_x, hand_y, hand_z)
+	var reload_w := _reload_hand_weight()
 
 	for arm in ik_arms:
 		var side := String(arm["side"])
-		if side == "L" and hold_style != "two":
+		var active := side == "R" or hold_style == "two"
+		# Pistols are one-handed, but the support hand still comes up to the
+		# magazine during a reload, which is what sells the animation.
+		if side == "L" and is_reloading and weapon_category == "Firearms":
+			active = true
+		if not active:
 			continue
 		var grip_local: Vector3 = ik_right_grip_local if side == "R" else ik_left_grip_local
-		var grip_world := gun_node.global_transform * grip_local
-		var grip_lateral := Vector3(GRIP_HAND_GAP if side == "R" else -GRIP_HAND_GAP, 0.0, 0.0)
-		var palm_target_world := grip_world + gun_basis * grip_lateral
+		var palm_target_world := gun_node.global_transform * grip_local
+		if side == "L" and reload_w > 0.001:
+			var mag_world := gun_node.global_transform * _mag_local
+			palm_target_world = palm_target_world.lerp(mag_world, reload_w)
+			# The hand approaches the magazine from just below it.
+			palm_target_world += gun_basis * Vector3(0.0, -0.02, 0.0) * reload_w
 		var palm_local: Vector3 = arm["palm_local"]
 		var palm_world := skel_xform.basis * (hand_basis * palm_local)
 		# Put the *palm* on the grip; the wrist joint therefore sits behind it.
+		# The grip anchors already include GRIP_HAND_GAP, so no extra lateral
+		# offset may be added here (that is what pushed the gun out of the hand).
 		var wrist_world := palm_target_world - palm_world
 		var pole_local: Vector3 = arm["pole"]
 		var pole_world := global_transform.basis * pole_local
 		var wrist_skel := _solve_arm(arm, wrist_world, pole_world, hand_basis)
-		_pose_fingers(arm, hand_basis, wrist_skel)
+		_pose_fingers(arm, hand_basis, wrist_skel, reload_w if side == "L" else 0.0)
 	skeleton.force_update_all_bone_transforms()
 
 
@@ -898,10 +1122,23 @@ func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3, han
 ## Curl every finger around the grip. Each chain keeps its rest segment lengths
 ## and local bone orientation; only the cumulative bend about the hand-local X
 ## axis is applied, so the fingers wrap instead of staying straight/open.
-func _pose_fingers(arm: Dictionary, hand_basis: Basis, wrist: Vector3) -> void:
-	var bend_sign := 1.0 if String(arm["side"]) == "R" else -1.0
+func _pose_fingers(arm: Dictionary, hand_basis: Basis, wrist: Vector3, reload_w: float = 0.0) -> void:
+	var side := String(arm["side"])
+	var bend_sign := 1.0 if side == "R" else -1.0
+	var trigger_hand := side == "R" and weapon_category == "Firearms"
 	var chains: Array = arm["fingers"]
 	for chain in chains:
+		var chain_name := String(chain.get("name", ""))
+		# The trigger finger lies along the trigger guard instead of wrapping the
+		# grip like the other three fingers.
+		var angle_scale := 1.0
+		if trigger_hand and chain_name == "Index":
+			angle_scale = 0.38
+		elif trigger_hand and chain_name == "Thumb":
+			angle_scale = 0.70
+		# The support hand opens slightly to grab the fresh magazine.
+		if side == "L" and reload_w > 0.001:
+			angle_scale *= 1.0 - 0.30 * reload_w
 		var bones: Array = chain["bones"]
 		var root_local: Vector3 = chain["root_local"]
 		var rel_bases: Array = chain["rel_bases"]
@@ -910,7 +1147,7 @@ func _pose_fingers(arm: Dictionary, hand_basis: Basis, wrist: Vector3) -> void:
 		var angles: Array = chain["angles"]
 		var pos := wrist + hand_basis * root_local
 		for i in range(bones.size()):
-			var angle: float = float(angles[i]) * bend_sign
+			var angle: float = float(angles[i]) * bend_sign * angle_scale
 			var bend := Basis(Vector3.RIGHT, angle)
 			var bone_basis: Basis = hand_basis * bend * (rel_bases[i] as Basis)
 			skeleton.set_bone_global_pose_override(int(bones[i]), Transform3D(bone_basis, pos), 1.0, true)
@@ -1058,7 +1295,6 @@ func do_shoot() -> void:
 			_fire_hitscan()
 
 	_show_muzzle_flash()
-	_play_animation("Gun_Shoot")
 	recoil = 0.06 if is_ads else 0.14
 
 
@@ -1112,6 +1348,9 @@ func do_melee_attack() -> void:
 	fire_timer = float(info.get("fire_interval", 0.48))
 
 	_play_animation(str(melee.get("anim", "Sword_Slash")), true)
+	_melee_duration = 0.42
+	_melee_time = _melee_duration
+	_melee_side = -_melee_side
 	recoil = 0.08
 	_melee_hit(damage, reach, radius)
 	print("Melee: ", current_weapon_id, " dmg=", damage)
@@ -1162,6 +1401,8 @@ func do_throw() -> void:
 	var speed := float(settings["speed"])
 	_spawn_projectile(camera.global_position + dir * 0.4, dir * speed, settings)
 	_play_animation(str(info.get("throw_anim", "Punch_Right")), true)
+	_throw_duration = 0.35
+	_throw_time = _throw_duration
 	recoil = 0.10
 
 
@@ -1270,11 +1511,9 @@ func _physics_process(delta: float) -> void:
 				muzzle_light.visible = false
 
 	recoil = move_toward(recoil, 0.0, 1.5 * delta)
-	if gun_node != null:
-		var gun_target := ADS_GUN_POS if is_ads else HIP_GUN_POS
-		gun_node.position = gun_node.position.lerp(gun_target, 12.0 * delta)
-		gun_node.rotation.x = -recoil
-	_update_hand_ik()
+	_anim_clock += delta
+	_melee_time = maxf(0.0, _melee_time - delta)
+	_throw_time = maxf(0.0, _throw_time - delta)
 
 	if camera_rig != null:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
@@ -1331,12 +1570,27 @@ func _physics_process(delta: float) -> void:
 	velocity.y -= GRAVITY * delta
 
 	_moving = direction.length_squared() > 0.01
-	if _moving:
-		var target_rotation := atan2(-direction.x, -direction.z)
-		rotation.y = lerp_angle(rotation.y, target_rotation, 12.0 * delta)
-
+	_update_body_facing(delta, direction)
+	_update_weapon_pose(delta)
 	move_and_slide()
+	_update_hand_ik()
 	_update_animations(delta)
+
+
+## Turn the body toward the camera while aiming/firing/reloading so the weapon
+## actually points where the crosshair is; otherwise face the move direction.
+func _update_body_facing(delta: float, direction: Vector3) -> void:
+	var target_yaw := rotation.y
+	var combat_face := is_ads or is_firing or is_reloading
+	if combat_face or (not _moving and weapon_category == "Firearms"):
+		if camera_rig != null:
+			var raw_yaw = camera_rig.get("yaw")
+			if raw_yaw is float:
+				target_yaw = float(raw_yaw)
+	elif _moving:
+		target_yaw = atan2(-direction.x, -direction.z)
+	var turn_speed := 18.0 if (is_ads or is_firing) else 11.0
+	rotation.y = lerp_angle(rotation.y, target_yaw, clampf(turn_speed * delta, 0.0, 1.0))
 
 
 func _input(event: InputEvent) -> void:

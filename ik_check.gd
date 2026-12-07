@@ -52,6 +52,7 @@ func _ready() -> void:
 		await get_tree().physics_frame
 		_check_weapon(player, wid)
 
+	await _check_reload_motion(player)
 	if _failures.is_empty():
 		print("RIG_CHECK_OK (", ids.size(), " weapons/equipment, ",
 			WeaponInfo.get_firearms().size(), " firearms)")
@@ -59,6 +60,42 @@ func _ready() -> void:
 	else:
 		print("RIG_CHECK_FAIL: ", _failures)
 		get_tree().quit(1)
+
+
+## The support hand must leave the handguard and reach the magazine well while
+## reloading, otherwise the reload animation looks like the gun reloads itself.
+func _check_reload_motion(player) -> void:
+	player.apply_weapon("ak47")
+	player.ik_enabled = true
+	player.hold_style = "two"
+	var left := {}
+	for arm in player.ik_arms:
+		if String(arm["side"]) == "L":
+			left = arm
+	if left.is_empty():
+		return
+	var skel: Skeleton3D = player.skeleton
+	var hand := int(left["hand"])
+	player.is_reloading = true
+	player.reload_timer = player.reload_time * 0.5
+	# Wait for the IK to run with the reload weight at its peak.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	skel.force_update_all_bone_transforms()
+	var override: Transform3D = skel.get_bone_global_pose_override(hand)
+	if override.origin.length() < 0.0001:
+		_failures.append("reload: left hand has no override")
+	else:
+		var palm_local: Vector3 = left["palm_local"]
+		var palm_world: Vector3 = skel.global_transform * (override * palm_local)
+		var mag_world: Vector3 = player.gun_node.global_transform * player._mag_local
+		var mag_err := palm_world.distance_to(mag_world)
+		if mag_err > 0.12:
+			_failures.append("reload: left palm " + str(mag_err) + " from magazine")
+		print("reload hand->mag=", snappedf(mag_err, 0.001))
+	player.is_reloading = false
+	player.reload_timer = 0.0
 
 
 func _check_weapon(player, wid: String) -> void:
@@ -131,9 +168,11 @@ func _check_weapon(player, wid: String) -> void:
 				_failures.append(wid + ": arm " + side + " should be relaxed")
 			continue
 		var grip_local: Vector3 = player.ik_right_grip_local if side == "R" else player.ik_left_grip_local
-		var grip_world: Vector3 = gun.global_transform * grip_local
-		var grip_lateral := Vector3(float(player.GRIP_HAND_GAP) if side == "R" else -float(player.GRIP_HAND_GAP), 0.0, 0.0)
-		var palm_target_world: Vector3 = grip_world + gun.global_transform.basis * grip_lateral
+		if side == "R" and grip_local.length() > 0.001:
+			_failures.append(wid + ": right grip is not the palm anchor " + str(grip_local))
+		# The grip anchors already include the palm stand-off; adding another
+		# lateral gap here is what used to push the weapon out of the hand.
+		var palm_target_world: Vector3 = gun.global_transform * grip_local
 		var palm_target_skel: Vector3 = skel_inv * palm_target_world
 		var override: Transform3D = skel.get_bone_global_pose_override(hand)
 		if override.origin.length() < 0.0001:
