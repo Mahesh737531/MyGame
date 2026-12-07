@@ -196,6 +196,14 @@ func _check_weapon(player, wid: String) -> void:
 				continue
 			var last := int(bones[bones.size() - 1])
 			var finger_dir: Vector3 = skel.get_bone_global_pose(last).basis.y.normalized()
+			var chain_name := String(chain.get("name", ""))
+			# On firearms the right index finger lies on the trigger instead of
+			# wrapping the grip, so it is allowed to stay much straighter. It
+			# still has to bend a little or it clips straight through the guard.
+			if side == "R" and chain_name == "Index" and player._is_firearm(wid):
+				if hand_forward.dot(finger_dir) > 0.97:
+					curled = false
+				continue
 			if hand_forward.dot(finger_dir) > 0.85:
 				curled = false
 		if not curled:
