@@ -4,7 +4,11 @@ extends Node3D
 ## Left half is reserved for the movement joystick.
 
 @export var sensitivity: float = 0.004
-@export var min_pitch: float = -1.2
+# Look-down limit only. The shoulder/Chest collapse blend enters the frustum at
+# about -0.97 rad (measured from the headless camera in CI), which shows the
+# broken black shoulder blobs at the old -1.2 limit. -0.85 keeps a ~0.12 rad
+# margin. max_pitch (look-up) is intentionally unchanged.
+@export var min_pitch: float = -0.85
 @export var max_pitch: float = 1.2
 
 var yaw: float = 0.0

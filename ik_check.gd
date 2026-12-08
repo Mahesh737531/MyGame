@@ -215,6 +215,12 @@ func _check_lookdown_shoulders(player) -> void:
 	var cam = player.headless_camera
 	var cam_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
 	print("LOOKDOWN has_headless_camera=", cam != null, " cam_pos=", cam_pos.snapped(Vector3.ONE * 0.001))
+	var cam_script = load("res://camera_look.gd")
+	if cam_script != null:
+		var look = cam_script.new()
+		print("LOOKDOWN camera_min_pitch=", snappedf(float(look.min_pitch), 0.001),
+			" camera_max_pitch=", snappedf(float(look.max_pitch), 0.001))
+		look.free()
 	for bname in ["Chest", "Shoulder.L", "Shoulder.R", "UpperArm.L", "UpperArm.R"]:
 		var idx: int = player._find_bone_index(skel, bname)
 		if idx < 0:
