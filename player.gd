@@ -44,7 +44,7 @@ const GRIP_HAND_GAP: float = 0.014
 # The gun is a child of Camera3D, so these are CAMERA-LOCAL offsets and the
 # weapon turns with the view. Values are tuned against the printed shoulder ->
 # wrist reach report (upper+forearm ~0.42m from the shoulder).
-const HIP_GUN_POS: Vector3 = Vector3(0.20, -0.20, -0.45)
+const HIP_GUN_POS: Vector3 = Vector3(0.175, -0.27, -0.33)
 const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.10, -0.40)
 const SPRINT_GUN_POS: Vector3 = Vector3(0.16, -0.30, -0.30)
 # Headless rigs (CI) have no CameraRig, so a stand-in camera is created at the
@@ -828,8 +828,10 @@ func _update_weapon_pose(delta: float) -> void:
 
 	# Recoil pushes the gun back toward the shoulder.
 	base += Vector3(0.0, recoil * 0.05, recoil * 0.28)
-	# Reload: drop and roll the weapon so the magazine well faces the left hand.
-	base += Vector3(0.02, -0.05, 0.03) * reload_w
+	# Reload: pull the weapon toward the chest and roll it so the magazine well
+	# faces the left hand. The support hand cannot reach a lowered magazine well,
+	# so the offset lifts/lefts the gun instead of dropping it.
+	base += Vector3(-0.02, -0.03, 0.07) * reload_w
 
 	var yaw := 0.55 * _sprint_blend
 	var roll := -0.55 * _sprint_blend + 0.35 * reload_w
@@ -1172,6 +1174,31 @@ func report_arm_reach(tag: String = "") -> void:
 			" margin=", snappedf(limit - distance, 0.001),
 			" dir=", dir.snapped(Vector3.ONE * 0.01),
 			" gun_local=", gun_node.position.snapped(Vector3.ONE * 0.001))
+
+
+## Measures the three authored pose constants without disturbing the live pose.
+## Used by the headless rig check to tune hip / ADS / sprint reach together.
+func report_pose_reach(tag: String) -> void:
+	if gun_node == null or skeleton == null or not ik_ready:
+		print("REACH_POSE ", tag, " skipped (no gun/skeleton/ik)")
+		return
+	var saved_pos := gun_node.position
+	var saved_rot := gun_node.rotation
+	gun_node.position = HIP_GUN_POS
+	gun_node.rotation = Vector3.ZERO
+	gun_node.force_update_transform()
+	report_arm_reach(tag + ":HIP")
+	gun_node.position = ADS_GUN_POS
+	gun_node.rotation = Vector3.ZERO
+	gun_node.force_update_transform()
+	report_arm_reach(tag + ":ADS")
+	gun_node.position = SPRINT_GUN_POS
+	gun_node.rotation = Vector3(0.0, 0.55, -0.55)
+	gun_node.force_update_transform()
+	report_arm_reach(tag + ":SPRINT")
+	gun_node.position = saved_pos
+	gun_node.rotation = saved_rot
+	gun_node.force_update_transform()
 
 
 func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3, hand_basis: Basis) -> Vector3:

@@ -258,4 +258,4 @@ func _check_weapon(player, wid: String) -> void:
 	# Print real shoulder -> wrist distances for the tuned representative set so
 	# the camera-local gun offsets can be adjusted from measured numbers.
 	if wid in REACH_WEAPONS:
-		player.report_arm_reach(wid)
+		player.report_pose_reach(wid)
