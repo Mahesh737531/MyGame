@@ -9,6 +9,8 @@ extends Node
 ##  - melee/thrown gear is gripped too, equipment does not drive the arms
 
 const WeaponInfo = preload("res://weapon_info.gd")
+# Copied from player.gd; the runtime value is printed and verified below.
+const EXPECTED_TORSO_SCALE: float = 0.001
 
 # Representative weapons for the shoulder -> wrist reach report. Covers the
 # longest rifles, the launchers, the minigun and a one-handed pistol.
@@ -60,6 +62,7 @@ func _ready() -> void:
 		_check_weapon(player, wid)
 
 	await _check_reload_motion(player)
+	await _check_torso_hide(player)
 	if _failures.is_empty():
 		print("RIG_CHECK_OK (", ids.size(), " weapons/equipment, ",
 			WeaponInfo.get_firearms().size(), " firearms)")
@@ -105,6 +108,79 @@ func _check_reload_motion(player) -> void:
 	player.report_arm_reach("reload-ak47")
 	player.is_reloading = false
 	player.reload_timer = 0.0
+
+
+## Verifies the bone-scale torso hide: the torso/head/leg bones collapse while
+## the IK-overridden arm bones keep a unit scale and stay around the weapon.
+func _check_torso_hide(player) -> void:
+	print("=== TORSO HIDE CHECK ===")
+	if player.skeleton == null:
+		_failures.append("torso hide: no skeleton")
+		return
+	if not player._torso_hide_ready:
+		_failures.append("torso hide: not ready")
+		return
+	var skel: Skeleton3D = player.skeleton
+	var hips_idx := player._find_bone_index(skel, "Hips")
+	if hips_idx < 0:
+		_failures.append("torso hide: Hips bone missing")
+		return
+	# Read the scale the running _process left behind (no manual re-apply yet).
+	await get_tree().physics_frame
+	print("TORSO_HIDE auto_scale=", skel.get_bone_pose_scale(hips_idx),
+		" process_priority=", player.process_priority)
+	# Make sure the values are applied even if this headless frame arrived before
+	# the idle process pass, then read the effective skeleton poses.
+	player._apply_torso_hide()
+	skel.force_update_all_bone_transforms()
+	var hips_world: Vector3 = skel.global_transform * skel.get_bone_global_pose(hips_idx).origin
+	var torso_min_scale := 1.0
+	var torso_max_from_hips := 0.0
+	for idx in player._torso_hide_bones:
+		var bname := String(skel.get_bone_name(idx))
+		var local_scale := skel.get_bone_pose_scale(idx)
+		var global_pose := skel.get_bone_global_pose(idx)
+		var global_scale := global_pose.basis.get_scale()
+		var world_origin: Vector3 = skel.global_transform * global_pose.origin
+		var from_hips := world_origin.distance_to(hips_world)
+		torso_min_scale = minf(torso_min_scale, global_scale.x)
+		torso_max_from_hips = maxf(torso_max_from_hips, from_hips)
+		print("TORSO_HIDE bone=", bname,
+			" local_scale=", local_scale.snapped(Vector3.ONE * 0.0001),
+			" global_scale=", global_scale.snapped(Vector3.ONE * 0.000001),
+			" world_origin=", world_origin.snapped(Vector3.ONE * 0.001),
+			" from_hips=", snappedf(from_hips, 0.001))
+		if absf(local_scale.x - EXPECTED_TORSO_SCALE) > 0.0005:
+			_failures.append("torso hide: " + bname + " local scale " + str(local_scale.x))
+		if global_scale.x > EXPECTED_TORSO_SCALE * 1.5:
+			_failures.append("torso hide: " + bname + " global scale " + str(global_scale.x))
+	# Arms must ignore the collapsed parents because IK writes global overrides.
+	var arm_min_scale := 1.0
+	for bname in ["Shoulder.R", "UpperArm.R", "LowerArm.R", "Wrist.R",
+			"Shoulder.L", "UpperArm.L", "LowerArm.L", "Wrist.L"]:
+		var idx := player._find_bone_index(skel, bname)
+		if idx < 0:
+			continue
+		var pose := skel.get_bone_global_pose(idx)
+		var scale := pose.basis.get_scale()
+		var world_origin: Vector3 = skel.global_transform * pose.origin
+		arm_min_scale = minf(arm_min_scale, scale.x)
+		print("TORSO_HIDE arm=", bname,
+			" global_scale=", scale.snapped(Vector3.ONE * 0.001),
+			" world_origin=", world_origin.snapped(Vector3.ONE * 0.001),
+			" from_hips=", snappedf(world_origin.distance_to(hips_world), 0.001))
+		if absf(scale.x - 1.0) > 0.02:
+			_failures.append("torso hide: arm " + bname + " scaled " + str(scale.x))
+	var body_mesh := player.hero_model.find_child("Swat_Body", true, false) as MeshInstance3D
+	var body_visible := body_mesh != null and body_mesh.visible
+	print("TORSO_HIDE Swat_Body_visible=", body_visible,
+		" torso_min_global_scale=", snappedf(torso_min_scale, 0.000001),
+		" torso_max_from_hips=", snappedf(torso_max_from_hips, 0.001),
+		" arm_min_global_scale=", snappedf(arm_min_scale, 0.001))
+	if not body_visible:
+		_failures.append("torso hide: Swat_Body is hidden")
+	if torso_max_from_hips > 0.01:
+		_failures.append("torso hide: torso not collapsed (" + str(torso_max_from_hips) + " from hips)")
 
 
 func _check_weapon(player, wid: String) -> void:

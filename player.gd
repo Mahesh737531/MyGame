@@ -51,6 +51,17 @@ const SPRINT_GUN_POS: Vector3 = Vector3(0.16, -0.30, -0.30)
 # same head offset player.gd gives the real one.
 const HEADLESS_CAMERA_POS: Vector3 = Vector3(0.0, 0.65, -0.1)
 
+# First-person torso hide: collapse the torso/head/leg bones with a tiny pose
+# scale so Swat_Body's torso vertices shrink to a point. The arm bones are fully
+# driven by global pose overrides from the hand IK, so the collapsed parents do
+# not scale the arms and the hands/gun stay visible.
+const TORSO_HIDE_SCALE: float = 0.001
+const TORSO_HIDE_BONES: Array[String] = [
+	"Hips", "Abdomen", "Torso", "Chest", "Neck", "Head",
+	"UpperLeg.L", "LowerLeg.L", "Foot.L", "PT.L",
+	"UpperLeg.R", "LowerLeg.R", "Foot.R", "PT.R",
+]
+
 # Fraction of the weapon length measured forward from the stock/rear end.
 # The right hand goes on the pistol grip, the left hand on the handguard.
 # Values were measured from the actual GTA meshes (see _grip_anchor).
@@ -137,6 +148,8 @@ var muzzle_local_pos: Vector3 = Vector3(0, 0.02, -0.47)
 var hero_model: Node3D = null
 var skeleton: Skeleton3D = null
 var _fp_hidden_meshes: Array[MeshInstance3D] = []
+var _torso_hide_bones: Array[int] = []
+var _torso_hide_ready: bool = false
 var ik_ready: bool = false
 var ik_enabled: bool = false
 var ik_arms: Array[Dictionary] = []
@@ -166,6 +179,7 @@ func _ready() -> void:
 	_configure_first_person_meshes()
 	_ensure_gun_holder()
 	_setup_hand_ik()
+	_setup_torso_hide()
 	apply_weapon(DEFAULT_WEAPON)
 
 
@@ -690,6 +704,31 @@ func _collect_fp_meshes(node: Node, hide_names: Dictionary) -> void:
 	for child in node.get_children():
 		_collect_fp_meshes(child, hide_names)
 
+
+## Cache the torso/head/leg bone indices and make the player process after the
+## AnimationPlayer, so its scale tracks cannot restore the collapsed torso.
+func _setup_torso_hide() -> void:
+	_torso_hide_bones.clear()
+	_torso_hide_ready = false
+	if skeleton == null:
+		return
+	for bone_name in TORSO_HIDE_BONES:
+		var idx := _find_bone_index(skeleton, bone_name)
+		if idx >= 0:
+			_torso_hide_bones.append(idx)
+	_torso_hide_ready = not _torso_hide_bones.is_empty()
+	# Lower process_priority runs first; 1000 lands after the imported
+	# AnimationPlayer (default 0) but before the frame is drawn.
+	process_priority = 1000
+	_apply_torso_hide()
+
+
+func _apply_torso_hide() -> void:
+	if skeleton == null or _torso_hide_bones.is_empty():
+		return
+	var hide_scale := Vector3.ONE * TORSO_HIDE_SCALE
+	for idx in _torso_hide_bones:
+		skeleton.set_bone_pose_scale(idx, hide_scale)
 
 
 func _find_skeleton(node: Node) -> Skeleton3D:
@@ -1615,6 +1654,13 @@ func _show_muzzle_flash() -> void:
 		muzzle_flash.rotation = Vector3(randf_range(-0.4, 0.4), randf_range(0.0, TAU), randf_range(-0.4, 0.4))
 	if muzzle_light != null:
 		muzzle_light.visible = true
+
+
+func _process(_delta: float) -> void:
+	# Re-apply after the AnimationPlayer every frame: imported clips may carry
+	# scale tracks that would otherwise reset these bones to 1.0.
+	if _torso_hide_ready:
+		_apply_torso_hide()
 
 
 func _physics_process(delta: float) -> void:
