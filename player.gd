@@ -82,7 +82,6 @@ var weapon_category: String = ""
 # "one" (pistols / sawn-off / melee / thrown) or "two" (rifles / launchers).
 var hold_style: String = ""
 var weapon_holder: Node3D = null
-var camera_weapon_holder: Node3D = null
 var fitted_box: AABB = AABB()
 
 # Per-weapon combat state (GTA weapon.dat / melee.dat driven).
