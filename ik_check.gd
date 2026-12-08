@@ -63,6 +63,7 @@ func _ready() -> void:
 
 	await _check_reload_motion(player)
 	await _check_torso_hide(player)
+	await _check_lookdown_shoulders(player)
 	if _failures.is_empty():
 		print("RIG_CHECK_OK (", ids.size(), " weapons/equipment, ",
 			WeaponInfo.get_firearms().size(), " firearms)")
@@ -193,6 +194,50 @@ func _check_torso_hide(player) -> void:
 		_failures.append("torso hide: Swat_Body is hidden")
 	if torso_max_from_hips > 0.01:
 		_failures.append("torso hide: torso chain not collapsed (" + str(torso_max_from_hips) + " from hips)")
+
+
+## Look-down diagnostic only: prints the shoulder/upper-arm bone transforms so the
+## black/broken blobs can be traced to the collapsed Chest parent versus the arms.
+## Does not change the pose.
+func _check_lookdown_shoulders(player) -> void:
+	print("=== LOOKDOWN SHOULDER CHECK ===")
+	if player.skeleton == null:
+		print("LOOKDOWN skipped (no skeleton)")
+		return
+	player.apply_weapon("ak47")
+	player.ik_enabled = true
+	player.hold_style = "two"
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var skel: Skeleton3D = player.skeleton
+	skel.force_update_all_bone_transforms()
+	var cam = player.headless_camera
+	var cam_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	print("LOOKDOWN has_headless_camera=", cam != null, " cam_pos=", cam_pos.snapped(Vector3.ONE * 0.001))
+	for bname in ["Chest", "Shoulder.L", "Shoulder.R", "UpperArm.L", "UpperArm.R"]:
+		var idx: int = player._find_bone_index(skel, bname)
+		if idx < 0:
+			print("LOOKDOWN bone=", bname, " MISSING")
+			continue
+		var parent_idx := skel.get_bone_parent(idx)
+		var parent_name := String(skel.get_bone_name(parent_idx)) if parent_idx >= 0 else "none"
+		var parent_scale := skel.get_bone_pose_scale(parent_idx) if parent_idx >= 0 else Vector3.ONE
+		var local_pose := skel.get_bone_pose(idx)
+		var global_pose := skel.get_bone_global_pose(idx)
+		var rest := skel.get_bone_global_rest(idx)
+		var override := skel.get_bone_global_pose_override(idx)
+		var world_origin: Vector3 = skel.global_transform * global_pose.origin
+		var cam_dist := world_origin.distance_to(cam_pos) if cam != null else -1.0
+		print("LOOKDOWN bone=", bname,
+			" parent=", parent_name,
+			" parent_scale=", parent_scale.snapped(Vector3.ONE * 0.0001),
+			" local_scale=", local_pose.basis.get_scale().snapped(Vector3.ONE * 0.0001),
+			" global_scale=", global_pose.basis.get_scale().snapped(Vector3.ONE * 0.000001),
+			" rest_scale=", rest.basis.get_scale().snapped(Vector3.ONE * 0.0001),
+			" override_scale=", override.basis.get_scale().snapped(Vector3.ONE * 0.0001),
+			" world_origin=", world_origin.snapped(Vector3.ONE * 0.001),
+			" cam_dist=", snappedf(cam_dist, 0.001))
 
 
 func _check_weapon(player, wid: String) -> void:
