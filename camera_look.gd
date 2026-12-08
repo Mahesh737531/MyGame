@@ -4,11 +4,11 @@ extends Node3D
 ## Left half is reserved for the movement joystick.
 
 @export var sensitivity: float = 0.004
-@export var min_pitch: float = -0.9
-@export var max_pitch: float = 0.35
+@export var min_pitch: float = -1.2
+@export var max_pitch: float = 1.2
 
 var yaw: float = 0.0
-var pitch: float = -0.75
+var pitch: float = 0.0
 var _active_id: int = -1
 var _last_pos: Vector2 = Vector2.ZERO
 

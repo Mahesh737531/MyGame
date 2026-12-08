@@ -1545,13 +1545,9 @@ func _physics_process(delta: float) -> void:
 	_throw_time = maxf(0.0, _throw_time - delta)
 
 	if camera_rig != null:
-		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
-		var arm := camera_rig.get_node_or_null("SpringArm3D") as SpringArm3D
-		if arm != null:
-			# First-person weapon view: camera close to shoulder, looking at the
-			# hands/gun. Character body meshes are hidden; only arms+gun show.
-			arm.position = Vector3(-0.02, -0.15, 0.05)
-			arm.spring_length = 0.0
+		# Camera sits at the hero's head height, slightly forward. The
+		# SpringArm3D keeps its scene position (0,0,0) and zero length.
+		camera_rig.global_position = global_position + Vector3(0.0, 0.65, -0.1)
 
 	var input_vector := Vector2.ZERO
 	if joystick != null and joystick.has_method("get_vector"):

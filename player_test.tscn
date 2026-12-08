@@ -107,11 +107,12 @@ shape = SubResource("CapsuleShape3D_player")
 script = ExtResource("3_cam")
 
 [node name="SpringArm3D" type="SpringArm3D" parent="CameraRig"]
-position = Vector3(0, 1.6, 0)
-spring_length = 5.5
+position = Vector3(0, 0, 0)
+spring_length = 0.0
 
 [node name="Camera3D" type="Camera3D" parent="CameraRig/SpringArm3D"]
 position = Vector3(0, 0, 0)
+near = 0.02
 current = true
 
 [node name="HUD" type="CanvasLayer" parent="."]
