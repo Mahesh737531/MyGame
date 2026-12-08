@@ -45,7 +45,7 @@ const GRIP_HAND_GAP: float = 0.014
 # weapon turns with the view. Values are tuned against the printed shoulder ->
 # wrist reach report (upper+forearm ~0.42m from the shoulder).
 const HIP_GUN_POS: Vector3 = Vector3(0.175, -0.27, -0.33)
-const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.10, -0.40)
+const ADS_GUN_POS: Vector3 = Vector3(0.05, -0.16, -0.27)
 const SPRINT_GUN_POS: Vector3 = Vector3(0.16, -0.30, -0.30)
 # Headless rigs (CI) have no CameraRig, so a stand-in camera is created at the
 # same head offset player.gd gives the real one.
