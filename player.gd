@@ -181,14 +181,14 @@ func _update_weapon_markers() -> void:
 func _ensure_gun_holder() -> void:
 	if gun_node != null and is_instance_valid(gun_node):
 		return
+	if camera == null:
+		return
 	# User-requested FPS structure: Camera3D -> WeaponHolder -> gun node.
-	# Headless checks have no camera, so fall back to the player body.
-	var holder_parent: Node3D = camera if camera != null else self
 	var holder := Node3D.new()
 	holder.name = "WeaponHolder"
-	holder.position = WEAPON_HOLDER_POS if camera != null else Vector3(0.14, 0.38, -0.36)
+	holder.position = WEAPON_HOLDER_POS
 	holder.rotation_degrees = WEAPON_HOLDER_ROT_DEG
-	holder_parent.add_child(holder)
+	camera.add_child(holder)
 	camera_weapon_holder = holder
 
 	var gun := Node3D.new()
@@ -1581,10 +1581,9 @@ func _physics_process(delta: float) -> void:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
 		var arm := camera_rig.get_node_or_null("SpringArm3D") as SpringArm3D
 		if arm != null:
-			# First-person weapon view: camera at the hero's head height (the
-			# hero is offset -0.9 in the body, head ~0.65 above the origin).
-			# Body meshes stay hidden; gun is a child of the camera.
-			arm.position = Vector3(0.0, -0.35, 0.0)
+			# First-person weapon view: camera at eye height, gun is a child of
+			# the camera via WeaponHolder. Body meshes stay hidden.
+			arm.position = Vector3(0.0, 0.55, 0.0)
 			arm.spring_length = 0.0
 
 	var input_vector := Vector2.ZERO
