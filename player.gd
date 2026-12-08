@@ -46,7 +46,12 @@ const GRIP_HAND_GAP: float = 0.014
 # wrist reach report (upper+forearm ~0.42m from the shoulder).
 const HIP_GUN_POS: Vector3 = Vector3(0.175, -0.27, -0.33)
 const ADS_GUN_POS: Vector3 = Vector3(0.05, -0.16, -0.27)
-const SPRINT_GUN_POS: Vector3 = Vector3(0.16, -0.30, -0.30)
+# Sprint stays close to the hip pose, only 3 cm lower. The weapon is pitched up
+# 12 deg (inside the requested 10-15 deg range) so the muzzle clears the ground
+# without the old 31.5 deg left yaw / roll that crossed the arms into the camera.
+# HIP_GUN_POS and ADS_GUN_POS are deliberately left untouched.
+const SPRINT_GUN_POS: Vector3 = Vector3(0.175, -0.30, -0.33)
+const SPRINT_GUN_PITCH: float = 12.0 * PI / 180.0
 # Headless rigs (CI) have no CameraRig, so a stand-in camera is created at the
 # same head offset player.gd gives the real one.
 const HEADLESS_CAMERA_POS: Vector3 = Vector3(0.0, 0.65, -0.1)
@@ -872,9 +877,11 @@ func _update_weapon_pose(delta: float) -> void:
 	# so the offset lifts/lefts the gun instead of dropping it.
 	base += Vector3(-0.02, -0.03, 0.07) * reload_w
 
-	var yaw := 0.55 * _sprint_blend
-	var roll := -0.55 * _sprint_blend + 0.35 * reload_w
-	var pitch := 0.0
+	# Sprint only pitches the muzzle up; no left yaw/roll, so both hands stay on
+	# the weapon and the shoulders do not swing into the first-person camera.
+	var yaw := 0.0
+	var roll := 0.35 * reload_w
+	var pitch := SPRINT_GUN_PITCH * _sprint_blend
 
 	# Melee swing: short wind-up, fast diagonal arc, small follow-through. The
 	# right hand is locked to the weapon node, so the hand swings with it.
@@ -1232,7 +1239,7 @@ func report_pose_reach(tag: String) -> void:
 	gun_node.force_update_transform()
 	report_arm_reach(tag + ":ADS")
 	gun_node.position = SPRINT_GUN_POS
-	gun_node.rotation = Vector3(0.0, 0.55, -0.55)
+	gun_node.rotation = Vector3(SPRINT_GUN_PITCH, 0.0, 0.0)
 	gun_node.force_update_transform()
 	report_arm_reach(tag + ":SPRINT")
 	gun_node.position = saved_pos
