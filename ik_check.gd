@@ -101,6 +101,8 @@ func _check_reload_motion(player) -> void:
 		if mag_err > 0.12:
 			_failures.append("reload: left palm " + str(mag_err) + " from magazine")
 		print("reload hand->mag=", snappedf(mag_err, 0.001))
+	# Same reach report, but with the support hand aimed at the magazine.
+	player.report_arm_reach("reload-ak47")
 	player.is_reloading = false
 	player.reload_timer = 0.0
 

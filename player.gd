@@ -1131,13 +1131,21 @@ func report_arm_reach(tag: String = "") -> void:
 	var hand_z := (skel_inv.basis * gun_left).normalized()
 	var hand_x := hand_y.cross(hand_z).normalized()
 	var hand_basis := Basis(hand_x, hand_y, hand_z)
+	var reload_w := _reload_hand_weight()
 	for arm in ik_arms:
 		var side := String(arm["side"])
 		var active := side == "R" or hold_style == "two"
+		# Mirror _update_hand_ik: pistols still send the support hand to the mag.
+		if side == "L" and is_reloading and weapon_category == "Firearms":
+			active = true
 		if not active:
 			continue
 		var grip_local: Vector3 = ik_right_grip_local if side == "R" else ik_left_grip_local
 		var palm_target_world := gun_node.global_transform * grip_local
+		if side == "L" and reload_w > 0.001:
+			var mag_world := gun_node.global_transform * _mag_local
+			palm_target_world = palm_target_world.lerp(mag_world, reload_w)
+			palm_target_world += gun_basis * Vector3(0.0, -0.02, 0.0) * reload_w
 		var palm_local: Vector3 = arm["palm_local"]
 		var palm_world := skel_xform.basis * (hand_basis * palm_local)
 		var wrist_world := palm_target_world - palm_world
@@ -1149,11 +1157,21 @@ func report_arm_reach(tag: String = "") -> void:
 		var arm_root := shoulder_rest.origin + shoulder_dir * float(arm["shoulder_len"])
 		var upper_len := float(arm["upper_len"])
 		var fore_len := float(arm["fore_len"])
-		var distance := target.distance_to(arm_root)
+		# Bone rest lengths are in skeleton-local units; the imported armature is
+		# scaled 100x, so report everything in world metres for tuning.
+		var skel_scale := skel_xform.basis.get_scale().x
+		var arm_root_world := skel_xform * arm_root
+		var target_world := skel_xform * target
+		var world_delta := target_world - arm_root_world
+		var distance := world_delta.length()
+		var limit := (upper_len + fore_len) * skel_scale
+		var dir := world_delta.normalized() if distance > 0.00001 else Vector3.ZERO
 		print("REACH ", tag, " ", side,
 			" wrist->shoulder=", snappedf(distance, 0.001),
-			" limit=", snappedf(upper_len + fore_len, 0.001),
-			" margin=", snappedf(upper_len + fore_len - distance, 0.001))
+			" limit=", snappedf(limit, 0.001),
+			" margin=", snappedf(limit - distance, 0.001),
+			" dir=", dir.snapped(Vector3.ONE * 0.01),
+			" gun_local=", gun_node.position.snapped(Vector3.ONE * 0.001))
 
 
 func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3, hand_basis: Basis) -> Vector3:
