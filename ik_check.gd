@@ -2,7 +2,7 @@ extends Node
 
 ## Headless CI smoke test for the whole GTA catalogue and the new hero rig:
 ##  - every model loads and gets a sensible fitted AABB
-##  - firearms keep weapon.dat hold style, muzzle and *fwd * WEAPON_WORLD_SCALE* barrel length
+##  - firearms keep weapon.dat hold style, muzzle and *fwd * 0.8* barrel length
 ##  - two-handed weapons use both hands; pistols/melee keep the left arm relaxed
 ##  - the palm lands on the grip, the hand follows the barrel and fingers curl
 ##  - the muzzle flash/light sits exactly on the muzzle
@@ -136,7 +136,7 @@ func _check_weapon(player, wid: String) -> void:
 		_failures.append(wid + ": empty fitted AABB")
 		return
 	if is_firearm:
-		var expected_len: float = float(info.get("fwd", 0.0)) * float(player.WEAPON_WORLD_SCALE)
+		var expected_len: float = float(info.get("fwd", 0.0)) * 0.8
 		var len_err: float = absf(box.size.z - expected_len)
 		# The muzzle mesh sits inside "gunflash" and is excluded from the body
 		# AABB, so the measured length can be a few percent short (minigun ~3.4%).
