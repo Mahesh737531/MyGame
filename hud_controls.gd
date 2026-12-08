@@ -8,10 +8,13 @@ const WeaponCatalog = preload("res://weapon_catalog.gd")
 @onready var crosshair: Label = get_node_or_null("Crosshair")
 @onready var weapon_menu: Control = get_node_or_null("WeaponMenu") as Control
 @onready var weapon_list: VBoxContainer = get_node_or_null("WeaponMenu/Panel/VBox/Scroll/WeaponList") as VBoxContainer
+@onready var weapon_scroll: ScrollContainer = get_node_or_null("WeaponMenu/Panel/VBox/Scroll") as ScrollContainer
 @onready var current_weapon_label: Label = get_node_or_null("CurrentWeapon") as Label
 @onready var ammo_label: Label = get_node_or_null("Ammo") as Label
 
 var _weapon_menu_built: bool = false
+var _scroll_drag_active: bool = false
+var _scroll_drag_y: float = 0.0
 
 
 func _ready() -> void:
@@ -47,6 +50,8 @@ func _ready() -> void:
 		close_btn.pressed.connect(close_weapon_menu)
 	if weapon_menu != null:
 		weapon_menu.visible = false
+	if weapon_scroll != null:
+		weapon_scroll.gui_input.connect(_on_weapon_scroll_gui_input)
 	_build_weapon_menu()
 
 
@@ -72,22 +77,39 @@ func toggle_weapon_menu() -> void:
 	if weapon_menu == null:
 		return
 	weapon_menu.visible = not weapon_menu.visible
-	if weapon_menu.visible and weapon_list != null:
-		# Start at the top so the first weapons are visible when opened.
-		var scroll := weapon_list.get_parent() as ScrollContainer
-		if scroll != null:
-			scroll.scroll_vertical = 0
+	_set_menu_mode(weapon_menu.visible)
+	if weapon_menu.visible and weapon_scroll != null:
+		weapon_scroll.scroll_vertical = 0
 
 
 func close_weapon_menu() -> void:
 	if weapon_menu != null:
 		weapon_menu.visible = false
+	_set_menu_mode(false)
+
+
+func _set_menu_mode(open: bool) -> void:
+	# Prevent camera-look drag from fighting menu scroll.
+	if camera_rig != null and camera_rig.has_method("set_input_enabled"):
+		camera_rig.call("set_input_enabled", not open)
+	# Release fire/ads so they don't stick while interacting with the menu.
+	if open and player != null:
+		if player.has_method("end_fire"):
+			player.end_fire()
+		if player.has_method("set_ads"):
+			player.set_ads(false)
 
 
 func _build_weapon_menu() -> void:
 	if _weapon_menu_built or weapon_list == null:
 		return
 	_weapon_menu_built = true
+	var scroll := weapon_list.get_parent() as ScrollContainer
+	if scroll != null:
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.follow_focus = true
+		scroll.mouse_filter = Control.MOUSE_FILTER_STOP
 	var last_category := ""
 	for entry in WeaponCatalog.get_weapons():
 		var category := str(entry.get("category", ""))
@@ -99,12 +121,15 @@ func _build_weapon_menu() -> void:
 			heading.text = category.to_upper()
 			heading.add_theme_color_override("font_color", Color(0.55, 0.85, 1.0, 1.0))
 			heading.add_theme_font_size_override("font_size", 18)
+			heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			weapon_list.add_child(heading)
 		var button := Button.new()
 		button.text = display_name
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.custom_minimum_size = Vector2(0, 48)
+		button.custom_minimum_size = Vector2(0, 56)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.add_theme_font_size_override("font_size", 20)
+		button.focus_mode = Control.FOCUS_NONE
 		button.pressed.connect(_on_weapon_selected.bind(weapon_id))
 		weapon_list.add_child(button)
 
@@ -167,3 +192,16 @@ func _on_fire_gui_input(event: InputEvent) -> void:
 func _apply_look(delta: Vector2) -> void:
 	if camera_rig != null and camera_rig.has_method("add_look_delta"):
 		camera_rig.call("add_look_delta", delta)
+
+func _on_weapon_scroll_gui_input(event: InputEvent) -> void:
+	if weapon_scroll == null:
+		return
+	if event is InputEventScreenDrag:
+		weapon_scroll.scroll_vertical -= int(event.relative.y)
+		accept_event()
+	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		weapon_scroll.scroll_vertical -= int(event.relative.y)
+		accept_event()
+	elif event is InputEventPanGesture:
+		weapon_scroll.scroll_vertical += int(event.delta.y * 24.0)
+		accept_event()

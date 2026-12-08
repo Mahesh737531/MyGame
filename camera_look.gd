@@ -8,9 +8,13 @@ extends Node3D
 @export var max_pitch: float = 0.35
 
 var yaw: float = 0.0
-var pitch: float = -0.35
+var pitch: float = -0.75
 var _active_id: int = -1
 var _last_pos: Vector2 = Vector2.ZERO
+
+
+func _ready() -> void:
+	rotation = Vector3(pitch, yaw, 0)
 
 
 func add_look_delta(delta: Vector2) -> void:
@@ -19,7 +23,18 @@ func add_look_delta(delta: Vector2) -> void:
 	rotation = Vector3(pitch, yaw, 0)
 
 
+var input_enabled: bool = true
+
+
+func set_input_enabled(enabled: bool) -> void:
+	input_enabled = enabled
+	if not enabled:
+		_active_id = -1
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if not input_enabled:
+		return
 	var vp := get_viewport()
 	if vp == null:
 		return

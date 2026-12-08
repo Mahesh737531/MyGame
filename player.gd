@@ -41,9 +41,12 @@ const GRIP_HAND_GAP: float = 0.014
 
 # The gun node is the right palm anchor, not the middle of the weapon. These
 # positions therefore move the hand, and the barrel follows forward from it.
-const HIP_GUN_POS: Vector3 = Vector3(0.06, 0.24, -0.24)
-const ADS_GUN_POS: Vector3 = Vector3(0.03, 0.45, -0.28)
-const SPRINT_GUN_POS: Vector3 = Vector3(0.06, 0.18, -0.20)
+# First-person weapon view: camera sits at eye level and only the gun/hands are
+# meant to be visible, so the gun is placed in front of the right shoulder.
+# Kept within arm IK reach (upper+forearm ~0.42m from shoulder).
+const HIP_GUN_POS: Vector3 = Vector3(0.14, 0.38, -0.36)
+const ADS_GUN_POS: Vector3 = Vector3(0.02, 0.42, -0.40)
+const SPRINT_GUN_POS: Vector3 = Vector3(0.12, 0.30, -0.30)
 
 # Fraction of the weapon length measured forward from the stock/rear end.
 # The right hand goes on the pistol grip, the left hand on the handguard.
@@ -128,6 +131,7 @@ var muzzle_local_pos: Vector3 = Vector3(0, 0.02, -0.47)
 # driven onto the weapon grips instead of leaving the arms hanging at the sides.
 var hero_model: Node3D = null
 var skeleton: Skeleton3D = null
+var _fp_hidden_meshes: Array[MeshInstance3D] = []
 var ik_ready: bool = false
 var ik_enabled: bool = false
 var ik_arms: Array[Dictionary] = []
@@ -154,6 +158,7 @@ func _ready() -> void:
 		hero_model.rotation.y = PI
 		add_child(hero_model)
 	_setup_animations()
+	_configure_first_person_meshes()
 	_ensure_gun_holder()
 	_setup_hand_ik()
 	apply_weapon(DEFAULT_WEAPON)
@@ -644,6 +649,30 @@ func _tune_flash_materials(node: Node) -> void:
 
 func _is_firearm(weapon_id: String) -> bool:
 	return FIREARM_WEAPONS.has(weapon_id)
+
+func _configure_first_person_meshes() -> void:
+	_fp_hidden_meshes.clear()
+	if hero_model == null:
+		return
+	# Hip-fire is a first-person weapon view: hide head/legs/feet so the
+	# character body doesn't block the camera. Keep Swat_Body (arms/hands)
+	# visible so the gun is visibly held.
+	var hide_names := {"swat_legs": true, "swat_feet": true, "swat_head": true}
+	_collect_fp_meshes(hero_model, hide_names)
+	for mi in _fp_hidden_meshes:
+		mi.visible = false
+
+
+func _collect_fp_meshes(node: Node, hide_names: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var n := String(node.name).to_lower()
+		for key in hide_names.keys():
+			if n.contains(String(key)):
+				_fp_hidden_meshes.append(node as MeshInstance3D)
+				break
+	for child in node.get_children():
+		_collect_fp_meshes(child, hide_names)
+
 
 
 func _find_skeleton(node: Node) -> Skeleton3D:
@@ -1517,6 +1546,12 @@ func _physics_process(delta: float) -> void:
 
 	if camera_rig != null:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
+		var arm := camera_rig.get_node_or_null("SpringArm3D") as SpringArm3D
+		if arm != null:
+			# First-person weapon view: camera close to shoulder, looking at the
+			# hands/gun. Character body meshes are hidden; only arms+gun show.
+			arm.position = Vector3(-0.02, -0.15, 0.05)
+			arm.spring_length = 0.0
 
 	var input_vector := Vector2.ZERO
 	if joystick != null and joystick.has_method("get_vector"):
