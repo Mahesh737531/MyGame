@@ -8,7 +8,7 @@ extends Node3D
 @export var max_pitch: float = 0.35
 
 var yaw: float = 0.0
-var pitch: float = -0.10
+var pitch: float = -0.75
 var _active_id: int = -1
 var _last_pos: Vector2 = Vector2.ZERO
 

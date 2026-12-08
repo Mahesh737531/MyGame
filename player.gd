@@ -34,20 +34,19 @@ const HERO_MODEL_PATH: String = "res://assets/models/player.glb"
 const HERO_FALLBACK_PATH: String = "res://assets/models/blocky_01_hero.glb"
 # GTA weapons are authored at real-world metre scale; 0.8 keeps rifles ~0.87 m
 # and pistols ~0.20 m instead of stretching every model to the same length.
-# Gun slightly scaled to match hero hand proportions.
-const WEAPON_WORLD_SCALE: float = 0.9
+const WEAPON_WORLD_SCALE: float = 0.8
 # Half the hand thickness: the palm centre sits this far outside the weapon
 # surface, so the grip is *inside* the fingers instead of inside the palm.
 const GRIP_HAND_GAP: float = 0.014
 
-# WeaponHolder is attached to Camera3D at the user-requested FPS offset.
 # The gun node is the right palm anchor, not the middle of the weapon. These
-# positions are LOCAL offsets from that holder (small pose adjustments).
-const WEAPON_HOLDER_POS: Vector3 = Vector3(0.25, -0.25, -0.5)
-const WEAPON_HOLDER_ROT_DEG: Vector3 = Vector3.ZERO
-const HIP_GUN_POS: Vector3 = Vector3.ZERO
-const ADS_GUN_POS: Vector3 = Vector3(-0.12, 0.06, -0.04)
-const SPRINT_GUN_POS: Vector3 = Vector3(0.02, -0.08, 0.06)
+# positions therefore move the hand, and the barrel follows forward from it.
+# First-person weapon view: camera sits at eye level and only the gun/hands are
+# meant to be visible, so the gun is placed in front of the right shoulder.
+# Kept within arm IK reach (upper+forearm ~0.42m from shoulder).
+const HIP_GUN_POS: Vector3 = Vector3(0.14, 0.38, -0.36)
+const ADS_GUN_POS: Vector3 = Vector3(0.02, 0.42, -0.40)
+const SPRINT_GUN_POS: Vector3 = Vector3(0.12, 0.30, -0.30)
 
 # Fraction of the weapon length measured forward from the stock/rear end.
 # The right hand goes on the pistol grip, the left hand on the handguard.
@@ -123,9 +122,6 @@ var flash_timer: float = 0.0
 var recoil: float = 0.0
 
 var gun_node: Node3D = null
-var grip_point: Marker3D = null
-var handguard_point: Marker3D = null
-var muzzle_point: Marker3D = null
 var flash_nodes: Array[Node3D] = []
 var muzzle_flash: MeshInstance3D = null
 var muzzle_light: OmniLight3D = null
@@ -168,43 +164,14 @@ func _ready() -> void:
 	apply_weapon(DEFAULT_WEAPON)
 
 
-func _update_weapon_markers() -> void:
-	if grip_point != null:
-		grip_point.position = ik_right_grip_local
-	if handguard_point != null:
-		handguard_point.position = ik_left_grip_local
-	if muzzle_point != null:
-		muzzle_point.position = muzzle_local_pos
-
-
 func _ensure_gun_holder() -> void:
 	if gun_node != null and is_instance_valid(gun_node):
 		return
-	if camera == null:
-		return
-	# User-requested FPS structure: Camera3D -> WeaponHolder -> gun node.
-	var holder := Node3D.new()
-	holder.name = "WeaponHolder"
-	holder.position = WEAPON_HOLDER_POS
-	holder.rotation_degrees = WEAPON_HOLDER_ROT_DEG
-	camera.add_child(holder)
-	camera_weapon_holder = holder
-
 	var gun := Node3D.new()
 	gun.name = "Gun"
 	gun.position = HIP_GUN_POS
-	holder.add_child(gun)
+	add_child(gun)
 	gun_node = gun
-
-	grip_point = Marker3D.new()
-	grip_point.name = "GripPoint"
-	gun.add_child(grip_point)
-	handguard_point = Marker3D.new()
-	handguard_point.name = "HandguardPoint"
-	gun.add_child(handguard_point)
-	muzzle_point = Marker3D.new()
-	muzzle_point.name = "Muzzle"
-	gun.add_child(muzzle_point)
 
 
 func apply_weapon(weapon_id: String) -> bool:
@@ -213,8 +180,6 @@ func apply_weapon(weapon_id: String) -> bool:
 		return false
 
 	for child in gun_node.get_children():
-		if child is Marker3D:
-			continue
 		child.queue_free()
 	flash_nodes.clear()
 	muzzle_flash = null
@@ -246,19 +211,18 @@ func apply_weapon(weapon_id: String) -> bool:
 	if weapon_res != null:
 		var weapon_inst = weapon_res.instantiate()
 		weapon_inst.name = "WeaponModel"
-		var model_holder := Node3D.new()
-		model_holder.name = "ModelHolder"
-		gun_node.add_child(model_holder)
-		model_holder.add_child(weapon_inst)
-		var fit := _auto_fit_weapon(model_holder, weapon_inst, is_firearm, one_handed,
+		var holder := Node3D.new()
+		holder.name = "WeaponHolder"
+		gun_node.add_child(holder)
+		holder.add_child(weapon_inst)
+		var fit := _auto_fit_weapon(holder, weapon_inst, is_firearm, one_handed,
 			use_ik, weapon_id, weapon_category)
-		weapon_holder = model_holder
+		weapon_holder = holder
 		fitted_box = fit.get("box", AABB())
 		muzzle_local_pos = fit["muzzle"]
 		ik_right_grip_local = fit["grip_right"]
 		ik_left_grip_local = fit["grip_left"]
 		_mag_local = fit.get("mag_local", Vector3(0.0, -0.08, -0.12))
-		_update_weapon_markers()
 		_setup_model_flash(weapon_inst, gun_node, muzzle_local_pos)
 		if info.is_empty():
 			loaded_name = WeaponInfo.get_display_name(weapon_id)
@@ -270,7 +234,6 @@ func apply_weapon(weapon_id: String) -> bool:
 		ik_right_grip_local = Vector3.ZERO
 		ik_left_grip_local = Vector3(0.0, -0.03, -0.3)
 		_mag_local = Vector3(0.0, -0.12, -0.2)
-		_update_weapon_markers()
 		loaded_name = "Fallback Gun"
 		weapon_category = "Firearms"
 
@@ -796,10 +759,15 @@ func _update_animations(delta: float) -> void:
 		if _action_time > 0.0:
 			return
 		_anim_name = ""
-	# Firearms are posed entirely by the procedural hand IK. In first-person
-	# weapon view the body is hidden; keep the rig in Idle so it doesn't fight
-	# the IK hands attached to the camera-side weapon markers.
-	_play_animation("Idle")
+	# Firearms are posed entirely by the procedural hand IK; playing Gun_Shoot
+	# here made the right arm snap up on every shot and fight the grip.
+	if _moving:
+		if is_sprinting:
+			_play_animation("Run")
+		else:
+			_play_animation("Walk")
+	else:
+		_play_animation("Idle")
 
 
 ## 0 -> 1 -> 0 while a magazine swap is running. The left hand leaves the
@@ -1111,8 +1079,8 @@ func _update_hand_ik() -> void:
 			active = true
 		if not active:
 			continue
-		var marker := grip_point if side == "R" else handguard_point
-		var palm_target_world := marker.global_position if marker != null else (gun_node.global_transform * (ik_right_grip_local if side == "R" else ik_left_grip_local))
+		var grip_local: Vector3 = ik_right_grip_local if side == "R" else ik_left_grip_local
+		var palm_target_world := gun_node.global_transform * grip_local
 		if side == "L" and reload_w > 0.001:
 			var mag_world := gun_node.global_transform * _mag_local
 			palm_target_world = palm_target_world.lerp(mag_world, reload_w)
@@ -1580,9 +1548,9 @@ func _physics_process(delta: float) -> void:
 		camera_rig.global_position = global_position + Vector3(0, 1.0, 0)
 		var arm := camera_rig.get_node_or_null("SpringArm3D") as SpringArm3D
 		if arm != null:
-			# First-person weapon view: camera at eye height, gun is a child of
-			# the camera via WeaponHolder. Body meshes stay hidden.
-			arm.position = Vector3(0.0, 0.55, 0.0)
+			# First-person weapon view: camera close to shoulder, looking at the
+			# hands/gun. Character body meshes are hidden; only arms+gun show.
+			arm.position = Vector3(-0.02, -0.15, 0.05)
 			arm.spring_length = 0.0
 
 	var input_vector := Vector2.ZERO
