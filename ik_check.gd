@@ -10,6 +10,13 @@ extends Node
 
 const WeaponInfo = preload("res://weapon_info.gd")
 
+# Representative weapons for the shoulder -> wrist reach report. Covers the
+# longest rifles, the launchers, the minigun and a one-handed pistol.
+const REACH_WEAPONS: Array[String] = [
+	"ak47", "m4", "sniper", "shotgspa", "minigun", "rocketla",
+	"colt45", "desert_eagle",
+]
+
 var _failures: Array[String] = []
 
 
@@ -246,3 +253,7 @@ func _check_weapon(player, wid: String) -> void:
 		" len=", snappedf(box.size.z, 0.001),
 		" muzzle=", muzzle,
 		" flash=", flash_kind)
+	# Print real shoulder -> wrist distances for the tuned representative set so
+	# the camera-local gun offsets can be adjusted from measured numbers.
+	if wid in REACH_WEAPONS:
+		player.report_arm_reach(wid)

@@ -41,12 +41,15 @@ const GRIP_HAND_GAP: float = 0.014
 
 # The gun node is the right palm anchor, not the middle of the weapon. These
 # positions therefore move the hand, and the barrel follows forward from it.
-# First-person weapon view: camera sits at eye level and only the gun/hands are
-# meant to be visible, so the gun is placed in front of the right shoulder.
-# Kept within arm IK reach (upper+forearm ~0.42m from shoulder).
-const HIP_GUN_POS: Vector3 = Vector3(0.14, 0.38, -0.36)
-const ADS_GUN_POS: Vector3 = Vector3(0.02, 0.42, -0.40)
-const SPRINT_GUN_POS: Vector3 = Vector3(0.12, 0.30, -0.30)
+# The gun is a child of Camera3D, so these are CAMERA-LOCAL offsets and the
+# weapon turns with the view. Values are tuned against the printed shoulder ->
+# wrist reach report (upper+forearm ~0.42m from the shoulder).
+const HIP_GUN_POS: Vector3 = Vector3(0.20, -0.20, -0.45)
+const ADS_GUN_POS: Vector3 = Vector3(0.06, -0.10, -0.40)
+const SPRINT_GUN_POS: Vector3 = Vector3(0.16, -0.30, -0.30)
+# Headless rigs (CI) have no CameraRig, so a stand-in camera is created at the
+# same head offset player.gd gives the real one.
+const HEADLESS_CAMERA_POS: Vector3 = Vector3(0.0, 0.65, -0.1)
 
 # Fraction of the weapon length measured forward from the stock/rear end.
 # The right hand goes on the pistol grip, the left hand on the handguard.
@@ -122,6 +125,8 @@ var flash_timer: float = 0.0
 var recoil: float = 0.0
 
 var gun_node: Node3D = null
+var gun_parent: Node3D = null
+var headless_camera: Node3D = null
 var flash_nodes: Array[Node3D] = []
 var muzzle_flash: MeshInstance3D = null
 var muzzle_light: OmniLight3D = null
@@ -167,10 +172,22 @@ func _ready() -> void:
 func _ensure_gun_holder() -> void:
 	if gun_node != null and is_instance_valid(gun_node):
 		return
+	# The gun hangs off the camera so it turns with the view. `_update_hand_ik`
+	# keeps using gun_node.global_transform, so the arms follow it unchanged.
+	var parent_node: Node3D = camera
+	if parent_node == null:
+		# Headless smoke test: stand in for the missing CameraRig at head height.
+		if headless_camera == null or not is_instance_valid(headless_camera):
+			headless_camera = Node3D.new()
+			headless_camera.name = "HeadlessCamera"
+			headless_camera.position = HEADLESS_CAMERA_POS
+			add_child(headless_camera)
+		parent_node = headless_camera
+	gun_parent = parent_node
 	var gun := Node3D.new()
 	gun.name = "Gun"
 	gun.position = HIP_GUN_POS
-	add_child(gun)
+	parent_node.add_child(gun)
 	gun_node = gun
 
 
@@ -841,13 +858,9 @@ func _update_weapon_pose(delta: float) -> void:
 		pitch += -0.9 * arc2
 		roll += 0.25 * arc2
 
-	# Follow the camera pitch, fully so in ADS and damped at the hip.
-	var cam_pitch := 0.0
-	if camera_rig != null:
-		var raw_pitch = camera_rig.get("pitch")
-		if raw_pitch is float:
-			cam_pitch = float(raw_pitch)
-	pitch += cam_pitch * (0.35 + 0.65 * _aim_blend) + recoil * 1.4
+	# The gun is a child of Camera3D, so camera pitch/yaw already come with the
+	# parent transform. Only the local recoil kick is added here.
+	pitch += recoil * 1.4
 
 	gun_node.position = base
 	gun_node.rotation = Vector3(pitch, yaw, roll)
@@ -1097,6 +1110,50 @@ func _update_hand_ik() -> void:
 		var wrist_skel := _solve_arm(arm, wrist_world, pole_world, hand_basis)
 		_pose_fingers(arm, hand_basis, wrist_skel, reload_w if side == "L" else 0.0)
 	skeleton.force_update_all_bone_transforms()
+
+
+## Prints how far the wrist target is from the shoulder root for every active
+## arm, plus the IK reach limit (upper arm + forearm) and the remaining margin.
+## Used by the headless rig check so the pose can be verified with real numbers
+## instead of guessed offsets.
+func report_arm_reach(tag: String = "") -> void:
+	if gun_node == null or skeleton == null or not ik_ready:
+		print("REACH ", tag, " skipped (no gun/skeleton/ik)")
+		return
+	skeleton.clear_bones_global_pose_override()
+	gun_node.force_update_transform()
+	var skel_xform := skeleton.global_transform
+	var skel_inv := skel_xform.affine_inverse()
+	var gun_basis := gun_node.global_transform.basis.orthonormalized()
+	var gun_forward := (gun_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	var gun_left := (gun_basis * Vector3(-1.0, 0.0, 0.0)).normalized()
+	var hand_y := (skel_inv.basis * gun_forward).normalized()
+	var hand_z := (skel_inv.basis * gun_left).normalized()
+	var hand_x := hand_y.cross(hand_z).normalized()
+	var hand_basis := Basis(hand_x, hand_y, hand_z)
+	for arm in ik_arms:
+		var side := String(arm["side"])
+		var active := side == "R" or hold_style == "two"
+		if not active:
+			continue
+		var grip_local: Vector3 = ik_right_grip_local if side == "R" else ik_left_grip_local
+		var palm_target_world := gun_node.global_transform * grip_local
+		var palm_local: Vector3 = arm["palm_local"]
+		var palm_world := skel_xform.basis * (hand_basis * palm_local)
+		var wrist_world := palm_target_world - palm_world
+		var target := skel_inv * wrist_world
+		var shoulder_rest: Transform3D = arm["shoulder_rest"]
+		var shoulder_dir_rest: Vector3 = arm["shoulder_dir_rest"]
+		var shoulder_world := (global_transform.basis * Vector3(0.0, -0.12, -1.0)).normalized()
+		var shoulder_dir := (skel_inv.basis * shoulder_world).normalized()
+		var arm_root := shoulder_rest.origin + shoulder_dir * float(arm["shoulder_len"])
+		var upper_len := float(arm["upper_len"])
+		var fore_len := float(arm["fore_len"])
+		var distance := target.distance_to(arm_root)
+		print("REACH ", tag, " ", side,
+			" wrist->shoulder=", snappedf(distance, 0.001),
+			" limit=", snappedf(upper_len + fore_len, 0.001),
+			" margin=", snappedf(upper_len + fore_len - distance, 0.001))
 
 
 func _solve_arm(arm: Dictionary, target_world: Vector3, pole_world: Vector3, hand_basis: Basis) -> Vector3:
