@@ -121,7 +121,7 @@ func _check_torso_hide(player) -> void:
 		_failures.append("torso hide: not ready")
 		return
 	var skel: Skeleton3D = player.skeleton
-	var hips_idx := player._find_bone_index(skel, "Hips")
+	var hips_idx: int = player._find_bone_index(skel, "Hips")
 	if hips_idx < 0:
 		_failures.append("torso hide: Hips bone missing")
 		return
@@ -158,7 +158,7 @@ func _check_torso_hide(player) -> void:
 	var arm_min_scale := 1.0
 	for bname in ["Shoulder.R", "UpperArm.R", "LowerArm.R", "Wrist.R",
 			"Shoulder.L", "UpperArm.L", "LowerArm.L", "Wrist.L"]:
-		var idx := player._find_bone_index(skel, bname)
+		var idx: int = player._find_bone_index(skel, bname)
 		if idx < 0:
 			continue
 		var pose := skel.get_bone_global_pose(idx)
