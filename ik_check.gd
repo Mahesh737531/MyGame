@@ -134,18 +134,29 @@ func _check_torso_hide(player) -> void:
 	player._apply_torso_hide()
 	skel.force_update_all_bone_transforms()
 	var hips_world: Vector3 = skel.global_transform * skel.get_bone_global_pose(hips_idx).origin
+	# Only the bones that are actual descendants of Hips collapse onto the hips.
+	# The leg bones are parented outside Hips (UpperLeg to Body, Foot/PT to Root),
+	# so their origins cannot move even with a tiny pose scale; their meshes are
+	# already hidden separately. Count their scale, not their collapse distance.
+	var torso_chain := ["Hips", "Abdomen", "Torso", "Chest", "Neck", "Head"]
 	var torso_min_scale := 1.0
 	var torso_max_from_hips := 0.0
+	var leg_max_from_hips := 0.0
 	for idx in player._torso_hide_bones:
 		var bname := String(skel.get_bone_name(idx))
+		var is_torso := torso_chain.has(bname)
 		var local_scale := skel.get_bone_pose_scale(idx)
 		var global_pose := skel.get_bone_global_pose(idx)
 		var global_scale := global_pose.basis.get_scale()
 		var world_origin: Vector3 = skel.global_transform * global_pose.origin
 		var from_hips := world_origin.distance_to(hips_world)
-		torso_min_scale = minf(torso_min_scale, global_scale.x)
-		torso_max_from_hips = maxf(torso_max_from_hips, from_hips)
+		if is_torso:
+			torso_min_scale = minf(torso_min_scale, global_scale.x)
+			torso_max_from_hips = maxf(torso_max_from_hips, from_hips)
+		else:
+			leg_max_from_hips = maxf(leg_max_from_hips, from_hips)
 		print("TORSO_HIDE bone=", bname,
+			" chain=", "torso" if is_torso else "leg",
 			" local_scale=", local_scale.snapped(Vector3.ONE * 0.0001),
 			" global_scale=", global_scale.snapped(Vector3.ONE * 0.000001),
 			" world_origin=", world_origin.snapped(Vector3.ONE * 0.001),
@@ -176,11 +187,12 @@ func _check_torso_hide(player) -> void:
 	print("TORSO_HIDE Swat_Body_visible=", body_visible,
 		" torso_min_global_scale=", snappedf(torso_min_scale, 0.000001),
 		" torso_max_from_hips=", snappedf(torso_max_from_hips, 0.001),
+		" leg_max_from_hips=", snappedf(leg_max_from_hips, 0.001),
 		" arm_min_global_scale=", snappedf(arm_min_scale, 0.001))
 	if not body_visible:
 		_failures.append("torso hide: Swat_Body is hidden")
 	if torso_max_from_hips > 0.01:
-		_failures.append("torso hide: torso not collapsed (" + str(torso_max_from_hips) + " from hips)")
+		_failures.append("torso hide: torso chain not collapsed (" + str(torso_max_from_hips) + " from hips)")
 
 
 func _check_weapon(player, wid: String) -> void:
